@@ -1,0 +1,27 @@
+[project]
+name = "intersect-limpieza"
+version = "0.1.0"
+description = "Limpieza e imputación de data/raw → data/interim"
+requires-python = ">=3.12"
+dependencies = [
+    "loguru>=0.8.0",
+    "pandas>=3.1.2",
+    "pandas-market-calendars>=5.7.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]

@@ -108,6 +108,9 @@ InterSect/
 ├── validacion/                  Validación de datos (proyecto uv aparte: pandas, pandera, loguru).
 │   ├── validar_datos.py         `make validate`: esquema pandera (errores) + avisos + comparación entre fuentes → data/validacion/reporte.json.
 │   └── tests/test_validar_datos.py  Cada regla de error/aviso con datos sintéticos.
+├── limpieza/                    Limpieza e imputación (proyecto uv: pandas, pandas_market_calendars, loguru).
+│   ├── limpiar_datos.py         `make clean-data`: data/raw → data/interim; calendario NYSE + promedio iterativo.
+│   └── tests/test_limpiar_datos.py  Fórmula de imputación, bordes, feriados, flujo completo.
 │
 └── app/                         Dashboard Dash (paquete `app`, gestionado con uv).
     ├── Dockerfile               python:3.12-slim + uv sync; CMD gunicorn app.main:server (2 workers).
@@ -378,7 +381,8 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 - `app/tests/test_indicator_info.py`: `test_all_symbols_have_info`, `test_fallback`.
 - `api/tests/test_fetch_data.py`: `test_parse_args_defaults_and_flags`, `test_select_specs`.
 - `validacion/tests/test_validar_datos.py`: tipos, rangos nominales, duplicados/nulos, congruencia temporal, avisos y comparación entre fuentes.
-- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
+- `limpieza/tests/test_limpiar_datos.py`: promedio iterativo, bordes/huecos largos, calendario NYSE, flujo completo.
+- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `clean-data` (limpieza + validación de `data/interim`), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
 
 ---
 

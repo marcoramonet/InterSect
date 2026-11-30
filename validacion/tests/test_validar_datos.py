@@ -92,3 +92,10 @@ def test_validate_file_roundtrip(tmp_path):
     make_panel().to_csv(path, index=False)
     res, df = validate_file(path, "yfinance", TODAY)
     assert res["valido"] and df is not None and res["perfil"]["simbolos"] == len(SYMBOLS)
+
+
+# Salida de limpieza/: las banderas de imputación son columnas opcionales válidas.
+def test_interim_flags_accepted():
+    df = make_panel().assign(imputado=False, volumen_imputado=False)
+    build_schema("yfinance", TODAY).validate(df, lazy=True)
+    assert any("column_in_schema" in c for c in failed_checks(make_panel().assign(otra=1)))

@@ -82,6 +82,9 @@ def build_schema(file_source: str, today: pd.Timestamp | None = None) -> pa.Data
             "source": pa.Column(str, pa.Check.isin(
                 sorted(SOURCES_BY_FILE[file_source]),
                 error=f"proveedor no esperado en la base {file_source}"), nullable=False),
+            # Banderas opcionales que agrega limpieza/ (data/interim); ausentes en data/raw.
+            "imputado": pa.Column(bool, nullable=False, required=False, coerce=True),
+            "volumen_imputado": pa.Column(bool, nullable=False, required=False, coerce=True),
         },
         checks=[
             pa.Check(lambda df: daily_returns(df).abs().fillna(0) <= ERROR_RETURN,

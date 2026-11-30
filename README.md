@@ -64,8 +64,20 @@ Es independiente del dashboard: solo levanta `db` y un contenedor efímero de `a
 | Error (esquema pandera) | Columnas exactas y en orden; tipos (`symbol`/`source` texto, `ts` fecha, `value` float, `volume` entero nullable); sin nulos salvo `volume`; `(symbol, ts)` único; símbolos del catálogo; proveedor permitido por base; fechas entre 2018-01-01 y hoy, solo días hábiles; precio > 0, finito y ≤ 100,000; volumen ≥ 0; \|rendimiento diario\| ≤ 50%; huecos entre sesiones ≤ 7 días; todos los símbolos presentes. |
 | Aviso | \|rendimiento diario\| > 15%; huecos > 4 días; volumen nulo o 0; precio sin cambio ≥ 5 sesiones; fechas sin todos los símbolos; sesiones por año fuera de [240, 256]; datos con más de 5 días de antigüedad; diferencias > 1% en el precio de la misma fecha entre fuentes. |
 
+### Limpieza e imputación (`make clean-data`)
+`limpieza/limpiar_datos.py` toma `data/raw/<fuente>_daily.csv` y escribe `data/interim/<fuente>_daily.csv`
+(más `limpieza_reporte.json`), y después valida el resultado con el mismo esquema de `validacion/`.
+
+1. Normaliza texto y tipos; precios ≤ 0 o no finitos y volúmenes negativos pasan a faltantes.
+2. Descarta símbolos fuera del catálogo, duplicados `(symbol, ts)` y filas en días **sin sesión NYSE**
+   (fines de semana y feriados, según `pandas_market_calendars`).
+3. Reindexa cada símbolo a las sesiones NYSE: solo los **días de trading** ausentes cuentan como faltantes.
+4. Imputa precio y volumen con **promedio iterativo**: en un hueco entre `a` (último dato) y `b` (siguiente),
+   `x1 = (a + b)/2`, `x2 = (x1 + b)/2`, … Máximo 7 sesiones seguidas; los bordes (sin `a` o sin `b`) no se imputan.
+5. Agrega las banderas `imputado` (precio) y `volumen_imputado`.
+
 ## Desarrollo
-Cada servicio (`api/`, `app/`) y `validacion/` usan `uv`; dentro de su carpeta:
+Cada servicio (`api/`, `app/`), `validacion/` y `limpieza/` usan `uv`; dentro de su carpeta:
 
 | Tarea | Comando |
 |---|---|
