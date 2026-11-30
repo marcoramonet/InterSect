@@ -1,11 +1,12 @@
 COMPOSE ?= docker compose
 SERVICES := api app
+PY_PROJECTS := api app validacion
 S ?=
 DATA_ARGS ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help env config build run run-logs pause unpause stop start down reset-db restart rebuild \
-	ps logs health status urls mysql shell install test lint lint-fix dev-app dev-api fix-db-grants data
+	ps logs health status urls mysql shell install test lint lint-fix dev-app dev-api fix-db-grants data validate
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -73,17 +74,17 @@ mysql: ## Consola MySQL
 shell: ## Shell en un servicio (S=api por defecto)
 	$(COMPOSE) exec $(or $(S),api) sh
 
-install: ## uv sync en api y app
-	@for d in $(SERVICES); do (cd $$d && uv sync) || exit 1; done
+install: ## uv sync en api, app y validacion
+	@for d in $(PY_PROJECTS); do (cd $$d && uv sync) || exit 1; done
 
-test: ## uv run pytest en api y app
-	@for d in $(SERVICES); do (cd $$d && uv run pytest) || exit 1; done
+test: ## uv run pytest en api, app y validacion
+	@for d in $(PY_PROJECTS); do (cd $$d && uv run pytest) || exit 1; done
 
-lint: ## ruff check en api y app
-	@for d in $(SERVICES); do (cd $$d && uv run ruff check .) || exit 1; done
+lint: ## ruff check en api, app y validacion
+	@for d in $(PY_PROJECTS); do (cd $$d && uv run ruff check .) || exit 1; done
 
-lint-fix: ## ruff check --fix en api y app
-	@for d in $(SERVICES); do (cd $$d && uv run ruff check . --fix) || exit 1; done
+lint-fix: ## ruff check --fix en api, app y validacion
+	@for d in $(PY_PROJECTS); do (cd $$d && uv run ruff check . --fix) || exit 1; done
 
 dev-app: ## Dashboard sin Docker (API en localhost:8000)
 	cd app && API_URL=http://localhost:8000 uv run python -m app.main
@@ -95,6 +96,9 @@ dev-api: ## API sin Docker (levanta db primero)
 data: ## Descarga datos a las BDs por fuente y exporta CSV a ./data/raw (opciones: DATA_ARGS="--full --sources yfinance")
 	$(COMPOSE) up -d --wait db
 	$(COMPOSE) run --rm --no-deps --build -v "$(CURDIR)/data:/srv/data" api python -m api.fetch_data $(DATA_ARGS)
+
+validate: ## Valida data/raw/*.csv con pandera; reporte en data/validacion/reporte.json
+	cd validacion && uv run python validar_datos.py
 
 fix-db-grants: ## Crea bases/permisos faltantes en un volumen MySQL existente
 	$(COMPOSE) up -d db

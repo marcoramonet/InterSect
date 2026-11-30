@@ -55,8 +55,17 @@ Es independiente del dashboard: solo levanta `db` y un contenedor efímero de `a
 
 `data/` está en `.gitignore`: los datos se regeneran con `make data`.
 
+### Validación (`make validate`)
+`validacion/validar_datos.py` (pandas + pandera) revisa cada `data/raw/<fuente>_daily.csv` y escribe
+`data/validacion/reporte.json`. Termina con código 1 si hay **errores**; los **avisos** solo se reportan.
+
+| Nivel | Chequeos |
+|---|---|
+| Error (esquema pandera) | Columnas exactas y en orden; tipos (`symbol`/`source` texto, `ts` fecha, `value` float, `volume` entero nullable); sin nulos salvo `volume`; `(symbol, ts)` único; símbolos del catálogo; proveedor permitido por base; fechas entre 2018-01-01 y hoy, solo días hábiles; precio > 0, finito y ≤ 100,000; volumen ≥ 0; \|rendimiento diario\| ≤ 50%; huecos entre sesiones ≤ 7 días; todos los símbolos presentes. |
+| Aviso | \|rendimiento diario\| > 15%; huecos > 4 días; volumen nulo o 0; precio sin cambio ≥ 5 sesiones; fechas sin todos los símbolos; sesiones por año fuera de [240, 256]; datos con más de 5 días de antigüedad; diferencias > 1% en el precio de la misma fecha entre fuentes. |
+
 ## Desarrollo
-Cada servicio (`api/`, `app/`) usa `uv`; dentro de su carpeta:
+Cada servicio (`api/`, `app/`) y `validacion/` usan `uv`; dentro de su carpeta:
 
 | Tarea | Comando |
 |---|---|

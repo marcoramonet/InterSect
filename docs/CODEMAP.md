@@ -105,6 +105,10 @@ InterSect/
 │       ├── test_core.py         correlación, rolling, RateLimiter, frame_to_bars (yfinance).
 │       └── test_sources.py      registry, enrutado a BD por fuente, frame_to_bars (openbb), quote→Bar (finnhub).
 │
+├── validacion/                  Validación de datos (proyecto uv aparte: pandas, pandera, loguru).
+│   ├── validar_datos.py         `make validate`: esquema pandera (errores) + avisos + comparación entre fuentes → data/validacion/reporte.json.
+│   └── tests/test_validar_datos.py  Cada regla de error/aviso con datos sintéticos.
+│
 └── app/                         Dashboard Dash (paquete `app`, gestionado con uv).
     ├── Dockerfile               python:3.12-slim + uv sync; CMD gunicorn app.main:server (2 workers).
     ├── pyproject.toml           dash, plotly, pandas, requests, gunicorn, loguru.
@@ -373,7 +377,8 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 - `app/tests/test_axes.py`: `test_assign_axes`, `test_axis_layout`, `test_year_window`, `test_timeline_two_units`, `test_apply_relayout`.
 - `app/tests/test_indicator_info.py`: `test_all_symbols_have_info`, `test_fallback`.
 - `api/tests/test_fetch_data.py`: `test_parse_args_defaults_and_flags`, `test_select_specs`.
-- Makefile: `data` (descarga + CSV, sin dashboard), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
+- `validacion/tests/test_validar_datos.py`: tipos, rangos nominales, duplicados/nulos, congruencia temporal, avisos y comparación entre fuentes.
+- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
 
 ---
 
