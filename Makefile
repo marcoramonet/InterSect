@@ -1,14 +1,15 @@
 COMPOSE ?= docker compose
 SERVICES := api app
 S ?=
+DATA_ARGS ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help env config build run run-logs pause unpause stop start down reset-db restart rebuild \
-	ps logs health status urls mysql shell install test lint lint-fix dev-app dev-api fix-db-grants
+	ps logs health status urls mysql shell install test lint lint-fix dev-app dev-api fix-db-grants data
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
-	@echo "\nVariables: S=<servicio> (api|app|db) para restart/rebuild/logs/shell; NOCACHE=1 para build"
+	@echo "\nVariables: S=<servicio> (api|app|db) para restart/rebuild/logs/shell; NOCACHE=1 para build; DATA_ARGS=<flags> para data (ver: python -m api.fetch_data --help)"
 
 env: ## Crea .env desde .env.example si no existe
 	@test -f .env && echo ".env ya existe" || (cp .env.example .env && echo ".env creado: edita contraseñas y POLYGON_API_KEY")
@@ -90,6 +91,10 @@ dev-app: ## Dashboard sin Docker (API en localhost:8000)
 dev-api: ## API sin Docker (levanta db primero)
 	$(COMPOSE) up -d db
 	cd api && uv run uvicorn api.main:app --reload --port 8000
+
+data: ## Descarga datos a las BDs por fuente y exporta CSV a ./data/raw (opciones: DATA_ARGS="--full --sources yfinance")
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) run --rm --no-deps --build -v "$(CURDIR)/data:/srv/data" api python -m api.fetch_data $(DATA_ARGS)
 
 fix-db-grants: ## Crea bases/permisos faltantes en un volumen MySQL existente
 	$(COMPOSE) up -d db

@@ -110,3 +110,12 @@ class Repository:
             return pd.DataFrame(columns=symbols)
         df["ts"] = pd.to_datetime(df["ts"])
         return df.pivot(index="ts", columns="symbol", values="value").sort_index()
+
+    # Long frame (symbol, ts, value, volume, source) of every observation; used by fetch_data export.
+    def export_long(self) -> pd.DataFrame:
+        sql = text(
+            "SELECT i.symbol, o.ts, o.value, o.volume, o.source FROM observations o "
+            "JOIN indicators i ON i.id = o.indicator_id ORDER BY i.symbol, o.ts"
+        )
+        with self._engine.connect() as conn:
+            return pd.read_sql(sql, conn)

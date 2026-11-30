@@ -40,6 +40,21 @@ Dashboard: http://localhost:8050 · API: http://localhost:8000/docs
 Variables útiles en `.env`: `REFRESH_SECONDS` (refresco del dashboard), `POLL_INTERVAL_SECONDS` (polling Polygon),
 `POLYGON_API_KEY`, `LOG_LEVEL`. Tras cambiarlas: `docker compose up -d`.
 
+## Datos para modelado (`make data`)
+Descarga las series diarias a las bases de cada fuente (`intersect`, `intersect_finnhub`, `intersect_openbb`) y
+exporta una copia en formato largo (`symbol, ts, value, volume, source`) a `data/raw/<fuente>_daily.csv`.
+Es independiente del dashboard: solo levanta `db` y un contenedor efímero de `api` que ejecuta
+`python -m api.fetch_data` (no arranca el servidor ni `app`). Es idempotente (upsert por `indicator_id, ts`).
+
+| Uso | Comando |
+|---|---|
+| Backfill incremental + CSV de todas las fuentes | `make data` |
+| Recargar todo el histórico de una fuente | `make data DATA_ARGS="--full --sources yfinance"` |
+| Desde una fecha, incluyendo últimas barras del proveedor realtime | `make data DATA_ARGS="--full --start 2020-01-01 --poll"` |
+| Solo BD, sin CSV | `make data DATA_ARGS="--no-export"` |
+
+`data/` está en `.gitignore`: los datos se regeneran con `make data`.
+
 ## Desarrollo
 Cada servicio (`api/`, `app/`) usa `uv`; dentro de su carpeta:
 

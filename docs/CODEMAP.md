@@ -75,6 +75,7 @@ InterSect/
 │   ├── uv.lock
 │   ├── src/api/
 │   │   ├── main.py              App FastAPI + lifespan (logging, scheduler).
+│   │   ├── fetch_data.py        CLI `make data`: backfill por fuente sin servidor + export CSV a data/raw.
 │   │   ├── config.py            Settings (pydantic-settings) desde entorno.
 │   │   ├── db.py                get_engine(database) cacheado por nombre de BD.
 │   │   ├── logging_setup.py     loguru como sink único; intercepta logging stdlib/uvicorn.
@@ -152,6 +153,7 @@ InterSect/
 | `status()` | `{"sources": {src: {rows, latest}}, "latest"}` | `/status` |
 | `latest_quotes(symbols)` | último precio, anterior, `change_pct`, `ts` por símbolo | `/quotes` |
 | `wide_series(symbols, start, end)` | `DataFrame` ancho (índice fecha, columna por símbolo) | `/series`, `/correlation/*` |
+| `export_long()` | `DataFrame` largo (symbol, ts, value, volume, source) | `fetch_data` (CSV) |
 
 ### 4.3 Esquemas de respuesta — `schemas.py`
 
@@ -370,7 +372,8 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 - `api/tests/test_sources.py`: `test_registry_default_and_lookup`, `test_repo_routes_to_source_database`, `test_openbb_frame_to_bars`, `test_finnhub_quote_to_bar`.
 - `app/tests/test_axes.py`: `test_assign_axes`, `test_axis_layout`, `test_year_window`, `test_timeline_two_units`, `test_apply_relayout`.
 - `app/tests/test_indicator_info.py`: `test_all_symbols_have_info`, `test_fallback`.
-- Makefile: `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
+- `api/tests/test_fetch_data.py`: `test_parse_args_defaults_and_flags`, `test_select_specs`.
+- Makefile: `data` (descarga + CSV, sin dashboard), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
 
 ---
 
