@@ -8,3 +8,6 @@ __pycache__/
 
 # Datos descargados con `make data` (se regeneran)
 data/
+
+# Reportes HTML generados por `make eda` (los .ipynb con salidas sí se versionan)
+EDA/reportes/

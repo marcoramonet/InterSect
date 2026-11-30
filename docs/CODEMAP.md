@@ -111,6 +111,10 @@ InterSect/
 ├── limpieza/                    Limpieza e imputación (proyecto uv: pandas, pandas_market_calendars, loguru).
 │   ├── limpiar_datos.py         `make clean-data`: data/raw → data/interim; calendario NYSE + promedio iterativo.
 │   └── tests/test_limpiar_datos.py  Fórmula de imputación, bordes, feriados, flujo completo.
+├── EDA/                         Análisis exploratorio (proyecto uv: pandas, scipy, statsmodels, matplotlib, jupyter).
+│   ├── eda_utils.py             Carga de data/interim, rendimientos log, estilo y gráficas reutilizables.
+│   ├── 01…06_*.ipynb            Perfil, rendimientos, estacionariedad, estacionalidad, correlaciones, conclusiones.
+│   └── reportes/                HTML generado por `make eda` (ignorado por git).
 │
 └── app/                         Dashboard Dash (paquete `app`, gestionado con uv).
     ├── Dockerfile               python:3.12-slim + uv sync; CMD gunicorn app.main:server (2 workers).
@@ -382,7 +386,7 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 - `api/tests/test_fetch_data.py`: `test_parse_args_defaults_and_flags`, `test_select_specs`.
 - `validacion/tests/test_validar_datos.py`: tipos, rangos nominales, duplicados/nulos, congruencia temporal, avisos y comparación entre fuentes.
 - `limpieza/tests/test_limpiar_datos.py`: promedio iterativo, bordes/huecos largos, calendario NYSE, flujo completo.
-- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `clean-data` (limpieza + validación de `data/interim`), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
+- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `clean-data` (limpieza + validación de `data/interim`), `eda` (ejecuta notebooks + HTML), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
 
 ---
 

@@ -76,8 +76,22 @@ Es independiente del dashboard: solo levanta `db` y un contenedor efímero de `a
    `x1 = (a + b)/2`, `x2 = (x1 + b)/2`, … Máximo 7 sesiones seguidas; los bordes (sin `a` o sin `b`) no se imputan.
 5. Agrega las banderas `imputado` (precio) y `volumen_imputado`.
 
+### Análisis exploratorio (`make eda`)
+Notebooks en `EDA/` (proyecto uv aparte; leen `data/interim/yfinance_daily.csv`, así que requieren
+`make clean-data`). `make eda` los ejecuta y exporta HTML a `EDA/reportes/` (ignorado por git; los `.ipynb`
+se versionan con sus salidas). Para abrirlos en VS Code/Jupyter usar el kernel **InterSect EDA (uv)**.
+
+| Notebook | Contenido |
+|---|---|
+| `01_perfil_datos` | Granularidad, tipos, nulos, cardinalidad, cobertura, proveedores, comparación entre fuentes. |
+| `02_precios_y_rendimientos` | Precios, crecimiento indexado, drawdowns, rendimientos log (colas, Q-Q), eventos extremos, volatilidad móvil, volumen. |
+| `03_estacionariedad_autocorrelacion` | ADF/KPSS, ACF/PACF, Ljung–Box, ARCH-LM. |
+| `04_estacionalidad` | Día de la semana, mes, cambio de mes (Kruskal–Wallis, Mann–Whitney), STL. |
+| `05_correlaciones` | Correlación de rendimientos, PCA, correlación móvil, adelanto/rezago, Granger. |
+| `06_conclusiones` | Hallazgos y decisiones para el modelado. |
+
 ## Desarrollo
-Cada servicio (`api/`, `app/`), `validacion/` y `limpieza/` usan `uv`; dentro de su carpeta:
+Cada servicio (`api/`, `app/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; dentro de su carpeta:
 
 | Tarea | Comando |
 |---|---|
