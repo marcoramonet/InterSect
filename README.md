@@ -1,0 +1,88 @@
+# InterSect
+
+Dashboard (Dash) para explorar correlaciones entre indicadores de mercado en series de tiempo.
+
+## Arquitectura
+- `db`: MySQL 8.4 (esquema + 11 tickers en `db/init/`).
+- `api`: FastAPI + APScheduler. Backfill 2018→hoy con yfinance (idempotente, upsert) y polling de Polygon
+  (`polygon-api-client`) cada `POLL_INTERVAL_SECONDS`, respetando el límite de 5 req/min del plan gratuito
+  (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
+  `/correlation/matrix`, `/correlation/rolling`.
+- `app`: Dash; solo habla con la API. Un eje vertical por unidad (color-coded), ventana de años editable,
+  matriz de correlación de Pearson y correlación móvil.
+
+## Comandos
+Todos desde la raíz del proyecto (requiere Docker con Compose v2).
+
+| Tarea | Comando |
+|---|---|
+| Configurar (una vez) | `cp .env.example .env` y editar contraseñas / `POLYGON_API_KEY` |
+| Construir imágenes | `docker compose build` (`--no-cache` para forzar) |
+| Correr (segundo plano) | `docker compose up -d --build` |
+| Correr (con logs en pantalla) | `docker compose up --build` |
+| Pausar (congela procesos) | `docker compose pause` |
+| Reanudar tras pausa | `docker compose unpause` |
+| Detener (conserva contenedores y datos) | `docker compose stop` |
+| Iniciar tras detener | `docker compose start` |
+| Parar por completo (elimina contenedores, conserva datos) | `docker compose down` |
+| Parar y **borrar la base de datos** (destructivo) | `docker compose down -v` |
+| Reiniciar un servicio | `docker compose restart app` (o `api`, `db`) |
+| Reconstruir un solo servicio | `docker compose up -d --build app` |
+| Ver estado | `docker compose ps` |
+| Ver logs | `docker compose logs -f` (o `logs -f api`) |
+| Salud / frescura de datos | `curl localhost:8000/health` · `curl localhost:8000/status` |
+| Consola MySQL | `docker compose exec db sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'` |
+| Shell en un servicio | `docker compose exec api sh` |
+| Validar compose/.env | `docker compose config` |
+
+Dashboard: http://localhost:8050 · API: http://localhost:8000/docs
+
+Variables útiles en `.env`: `REFRESH_SECONDS` (refresco del dashboard), `POLL_INTERVAL_SECONDS` (polling Polygon),
+`POLYGON_API_KEY`, `LOG_LEVEL`. Tras cambiarlas: `docker compose up -d`.
+
+## Desarrollo
+Cada servicio (`api/`, `app/`) usa `uv`; dentro de su carpeta:
+
+| Tarea | Comando |
+|---|---|
+| Instalar dependencias | `uv sync` |
+| Tests | `uv run pytest` |
+| Lint (y autofix) | `uv run ruff check .` (`--fix`) |
+| Dashboard sin Docker | `cd app && API_URL=http://localhost:8000 uv run python -m app.main` |
+| API sin Docker | `cd api && uv run uvicorn api.main:app --reload --port 8000` (requiere MySQL accesible, p. ej. `docker compose up -d db`) |
+
+## Fuentes de datos
+La API mantiene un registro de fuentes (`api/src/api/sources/registry.py`); cada una tiene su propia base MySQL
+(`intersect` para yfinance+Polygon, `intersect_openbb` para OpenBB) y su propio backfill/polling. Todos los endpoints
+aceptan `?source=<nombre>` (por defecto `DEFAULT_SOURCE`); `GET /sources` lista las disponibles. El dashboard
+permite elegir una sola fuente y consulta la base correspondiente.
+
+OpenBB: `OPENBB_PROVIDER` (default `yfinance`, sin clave) y `OPENBB_API_KEY` para otros providers (p. ej. `fmp`).
+Con `yfinance` los datos de fondo coinciden con la otra fuente; para independencia real usa otro provider.
+
+Finnhub (`finnhub-python`): fuente `finnhub` con base `intersect_finnhub`; backfill con yfinance y polling de `quote()` cada
+`POLL_INTERVAL_SECONDS` (actualiza la barra del día). Requiere `FINNHUB_API_KEY` (plan gratis: 60 req/min,
+`FINNHUB_REQUESTS_PER_MINUTE`); sin clave no hay polling.
+
+Agregar una fuente: crear un `DataProvider` en `api/providers/`, añadir un `SourceSpec` en `build_specs` y una base
+de datos (`ensure_schema` crea tablas y catálogo al arrancar, pero la base debe existir y tener permisos para el usuario).
+
+### Solución de problemas: `Access denied for user 'intersect'@'%' to database 'intersect_finnhub'`
+Síntoma: la `api` se reinicia en bucle con `(1044, "Access denied for user 'intersect'@'%' to database 'intersect_finnhub'")`
+y `docker compose up` termina con `dependency failed to start: container intersect-api-1 is unhealthy`.
+
+Causa: el volumen MySQL (`db_data`) se creó antes de las multi-fuente. Los scripts de `db/init/` solo corren en volúmenes
+nuevos, así que las bases `intersect_openbb` / `intersect_finnhub` y sus permisos nunca se crearon.
+
+Solución conservando los datos (ejecutar como comandos **separados**, uno por línea):
+```
+docker compose up -d db
+docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < db/init/000_databases_existing_volume.sql
+docker compose up --build
+```
+Si cambiaste `DB_USER` o `DB_NAME_*` en `.env`, ajusta los nombres en el `.sql` antes de ejecutarlo. Para verificar:
+`docker compose exec db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW GRANTS FOR \"intersect\"@\"%\""'`.
+
+Alternativa (**borra todos los datos**): `docker compose down -v && docker compose up --build`.
+
+Agregar un indicador: insertar fila en `indicators` (symbol, name, unit, kind). Nuevas unidades: `app/src/app/axes.py`.

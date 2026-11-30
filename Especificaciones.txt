@@ -1,0 +1,23 @@
+Desarrollo de un prototipo de visualización de datos utilizando Docker, API y bases de datos
+Descripción de la actividad
+
+El proyecto utiliza Docker Compose mediante el archivo compose.yaml para configurar y ejecutar dos contenedores:
+
+Contenedor de visualización: aloja una aplicación desarrollada en Python utilizando el módulo dash, que permite consultar y visualizar los datos mediante gráficos interactivos.
+
+Contenedor de base de datos: utiliza MySQL para almacenar y administrar la información obtenida de la API yahoo finance (yfinance).
+
+Actividad a desarrollar
+Deberán diseñar y desarrollar un prototipo funcional basado en una arquitectura de al menos dos contenedores Docker, que permita realizar lo siguiente:
+
+Obtención de datos: consumir información proveniente de una fuente externa mediante una API (Contenedor API-Ubuntu). La temática y la fuente de información son de libre elección.
+
+Almacenamiento de información: guardar los datos obtenidos en una base de datos, utilizando MySQL.
+
+Visualización de datos: desarrollar una aplicación que permita consultar y representar gráficamente la información almacenada. Se sugiere utilizar Python con Dash (Contenedor Python-Dash).
+
+Contenerización: implementar los componentes del proyecto mediante Docker, utilizando al menos un contenedor para la base de datos y otro para la aplicación de visualización.
+
+Integración: garantizar la comunicación entre los contenedores y comprobar el funcionamiento completo del flujo de información, desde la consulta a la API hasta su visualización.
+
+Se espera que se proponga un caso de uso propio y aplique los conceptos de Docker, consumo de API, almacenamiento y visualización de datos en una solución integrada y funcional.
