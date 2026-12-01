@@ -46,11 +46,69 @@ def setup_style() -> None:
     pd.set_option("display.width", 140)
 
 
+# --- Inflación (BEA, índice de precios PCE) ------------------------------------------------------
+DOLLARS = "real"          # "real" (USD constantes, deflactados con PCE) o "nominal"
+DEFLATOR = "DPCERG"       # PCE general; "DPCCRG" = subyacente (sin alimentos ni energía)
+EXTRAP_MONTHS = 12        # meses recientes para extrapolar el PCE después del último dato publicado
+
+
+# Índice PCE mensual (índice = primer día del mes, 2017 = 100) desde data/raw/bea_pce_monthly.csv.
+def load_pce(series: str = DEFLATOR) -> pd.Series:
+    pce = pd.read_csv(RAW / "bea_pce_monthly.csv", parse_dates=["ts"])
+    if series not in set(pce["series_code"]):
+        raise ValueError(f"{series} no está en bea_pce_monthly.csv (ejecuta `make data` con BEA_API_KEY)")
+    return pce.loc[pce["series_code"] == series].set_index("ts")["value"].sort_index().rename(series)
+
+
+# Mes base de los dólares constantes: el último mes con PCE publicado.
+def base_month(series: str = DEFLATOR) -> pd.Timestamp:
+    return load_pce(series).index.max()
+
+
+# Etiqueta legible de la unidad de precio, p. ej. "USD reales de 2026-10" o "USD nominales".
+def price_unit(dollars: str = DOLLARS, series: str = DEFLATOR) -> str:
+    return f"USD reales de {base_month(series):%Y-%m}" if dollars == "real" else "USD nominales"
+
+
+# PCE diario: el valor mensual es un promedio del mes, así que se ancla al día 15 y se interpola
+# log-linealmente (inflación repartida de forma uniforme, sin saltos el primer día de cada mes).
+# Después del último dato publicado se extrapola con el crecimiento medio de los últimos
+# EXTRAP_MONTHS meses y se marca `extrapolado`.
+def daily_pce(dates: pd.DatetimeIndex, series: str = DEFLATOR) -> pd.DataFrame:
+    monthly = load_pce(series)
+    anchors = pd.Series(np.log(monthly.values), index=monthly.index + pd.Timedelta(days=14))
+    days = pd.DatetimeIndex(pd.to_datetime(dates)).normalize()
+    if days.min() < anchors.index.min():
+        raise ValueError(f"Hay fechas antes del primer dato de PCE ({anchors.index.min().date()})")
+    x = days.asi8.astype(float)
+    logp = np.interp(x, anchors.index.asi8.astype(float), anchors.values)
+    after = days > anchors.index.max()
+    if after.any():
+        slope = np.log(monthly).diff().tail(EXTRAP_MONTHS).mean() / 30.4375  # log por día
+        elapsed = (days[after] - anchors.index.max()).days.to_numpy()
+        logp[after] = anchors.iloc[-1] + slope * elapsed
+    return pd.DataFrame({"pce": np.exp(logp), "extrapolado": after}, index=days)
+
+
 # Datos limpios en formato largo (symbol, ts, value, volume, source, imputado, volumen_imputado).
-def load_long(source: str = SOURCE, stage: str = "interim") -> pd.DataFrame:
+# Con dollars="real" (por defecto) `value` queda en USD constantes del mes base
+# (value_real = value_nominal × PCE_base / PCE_t) y se agregan `value_nominal`, `pce` y
+# `pce_extrapolado`. El volumen (acciones) no se deflacta.
+def load_long(source: str = SOURCE, stage: str = "interim", dollars: str = DOLLARS,
+              series: str = DEFLATOR) -> pd.DataFrame:
     base = INTERIM if stage == "interim" else RAW
     df = pd.read_csv(base / f"{source}_daily.csv", parse_dates=["ts"])
-    return df.sort_values(["symbol", "ts"]).reset_index(drop=True)
+    df = df.sort_values(["symbol", "ts"]).reset_index(drop=True)
+    if dollars == "real":
+        pce_base = load_pce(series).loc[base_month(series)]
+        d = daily_pce(pd.DatetimeIndex(df["ts"].unique()), series)
+        df = df.merge(d, left_on="ts", right_index=True, how="left")
+        df["value_nominal"] = df["value"]
+        df["value"] = df["value_nominal"] * pce_base / df["pce"]
+        df = df.rename(columns={"extrapolado": "pce_extrapolado"})
+    elif dollars != "nominal":
+        raise ValueError("dollars debe ser 'real' o 'nominal'")
+    return df
 
 
 # Panel ancho de precios (índice = fecha, columnas = símbolo).

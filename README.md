@@ -82,12 +82,17 @@ alimentos ni energía (`DPCCRG`), desde un año antes de `BACKFILL_START`, a `da
 5. Agrega las banderas `imputado` (precio) y `volumen_imputado`.
 
 ### Análisis exploratorio (`make eda`)
-Notebooks en `EDA/` (proyecto uv aparte; leen `data/interim/yfinance_daily.csv`, así que requieren
-`make clean-data`). `make eda` los ejecuta y exporta HTML a `EDA/reportes/` (ignorado por git; los `.ipynb`
+Notebooks en `EDA/` (proyecto uv aparte; leen `data/interim/yfinance_daily.csv` y `data/raw/bea_pce_monthly.csv`,
+así que requieren `make data` con `BEA_API_KEY` y `make clean-data`). `make eda` los ejecuta y exporta HTML a `EDA/reportes/` (ignorado por git; los `.ipynb`
 se versionan con sus salidas). Para abrirlos en VS Code/Jupyter usar el kernel **InterSect EDA (uv)**.
+
+Los precios se analizan en **USD reales** (constantes del último mes con PCE publicado): `eda_utils.load_long`
+deflacta con el índice PCE de BEA (`data/raw/bea_pce_monthly.csv`, requiere `BEA_API_KEY`), interpolado a diario y
+extrapolado después del último dato publicado. Para repetir el análisis en nominales: `DOLLARS = "nominal"` en `EDA/eda_utils.py`.
 
 | Notebook | Contenido |
 |---|---|
+| `00_inflacion` | PCE e inflación anual, deflactor diario, crecimiento nominal vs. real, efecto en rendimientos. |
 | `01_perfil_datos` | Granularidad, tipos, nulos, cardinalidad, cobertura, proveedores, comparación entre fuentes. |
 | `02_precios_y_rendimientos` | Precios, crecimiento indexado, drawdowns, rendimientos log (colas, Q-Q), eventos extremos, volatilidad móvil, volumen. |
 | `03_estacionariedad_autocorrelacion` | ADF/KPSS, ACF/PACF, Ljung–Box, ARCH-LM. |

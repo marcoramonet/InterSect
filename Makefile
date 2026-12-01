@@ -105,7 +105,7 @@ clean-data: ## Limpia e imputa data/raw → data/interim y valida el resultado
 	cd limpieza && uv run python limpiar_datos.py
 	cd validacion && uv run python validar_datos.py --data ../data/interim --report ../data/interim/validacion_reporte.json
 
-eda: ## Ejecuta los notebooks de EDA/ (requiere make clean-data) y exporta HTML a EDA/reportes
+eda: ## Ejecuta los notebooks de EDA/ en USD reales (requiere make data con BEA_API_KEY y make clean-data) y exporta HTML a EDA/reportes
 	cd EDA && uv sync -q && uv run python -m ipykernel install --sys-prefix --name intersect-eda --display-name "InterSect EDA (uv)" >/dev/null
 	cd EDA && for nb in 0*.ipynb; do uv run jupyter nbconvert --to notebook --execute --inplace \
 		--ExecutePreprocessor.kernel_name=intersect-eda --ExecutePreprocessor.timeout=600 $$nb || exit 1; done

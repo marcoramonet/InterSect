@@ -113,8 +113,8 @@ InterSect/
 │   ├── limpiar_datos.py         `make clean-data`: data/raw → data/interim; calendario NYSE + promedio iterativo.
 │   └── tests/test_limpiar_datos.py  Fórmula de imputación, bordes, feriados, flujo completo.
 ├── EDA/                         Análisis exploratorio (proyecto uv: pandas, scipy, statsmodels, matplotlib, jupyter).
-│   ├── eda_utils.py             Carga de data/interim, rendimientos log, estilo y gráficas reutilizables.
-│   ├── 01…06_*.ipynb            Perfil, rendimientos, estacionariedad, estacionalidad, correlaciones, conclusiones.
+│   ├── eda_utils.py             Carga de data/interim en USD reales (deflactor PCE diario), rendimientos log, estilo y gráficas.
+│   ├── 00…06_*.ipynb            Inflación, perfil, rendimientos, estacionariedad, estacionalidad, correlaciones, conclusiones.
 │   └── reportes/                HTML generado por `make eda` (ignorado por git).
 │
 └── app/                         Dashboard Dash (paquete `app`, gestionado con uv).
