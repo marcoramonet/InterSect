@@ -53,6 +53,11 @@ Es independiente del dashboard: solo levanta `db` y un contenedor efímero de `a
 | Desde una fecha, incluyendo últimas barras del proveedor realtime | `make data DATA_ARGS="--full --start 2020-01-01 --poll"` |
 | Solo BD, sin CSV | `make data DATA_ARGS="--no-export"` |
 
+**Inflación (BEA).** Con `BEA_API_KEY` en `.env` (UserID gratuita en https://apps.bea.gov/api/signup/), `make data`
+también descarga el índice de precios **PCE** mensual (NIPA tabla 2.8.4, 2017=100): general (`DPCERG`) y subyacente sin
+alimentos ni energía (`DPCCRG`), desde un año antes de `BACKFILL_START`, a `data/raw/bea_pce_monthly.csv`
+(`ts, series_code, series, line, value, unit`). Sin clave se omite con un aviso; `DATA_ARGS="--sources bea"` descarga solo esta serie.
+
 `data/` está en `.gitignore`: los datos se regeneran con `make data`.
 
 ### Validación (`make validate`)

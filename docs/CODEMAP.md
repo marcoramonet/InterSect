@@ -75,7 +75,7 @@ InterSect/
 │   ├── uv.lock
 │   ├── src/api/
 │   │   ├── main.py              App FastAPI + lifespan (logging, scheduler).
-│   │   ├── fetch_data.py        CLI `make data`: backfill por fuente sin servidor + export CSV a data/raw.
+│   │   ├── fetch_data.py        CLI `make data`: backfill por fuente sin servidor + export CSV a data/raw; inflación BEA (`--sources bea`).
 │   │   ├── config.py            Settings (pydantic-settings) desde entorno.
 │   │   ├── db.py                get_engine(database) cacheado por nombre de BD.
 │   │   ├── logging_setup.py     loguru como sink único; intercepta logging stdlib/uvicorn.
@@ -87,6 +87,7 @@ InterSect/
 │   │   │   ├── polygon_provider.py  PolygonProvider (grouped daily, rate limited).
 │   │   │   ├── finnhub_provider.py  FinnhubProvider (quote() → barra de hoy).
 │   │   │   ├── openbb_provider.py   OpenBBProvider (provider configurable) + frame_to_bars.
+│   │   │   ├── bea_provider.py      BeaClient: índice de precios PCE mensual (inflación USD) desde apps.bea.gov.
 │   │   │   └── rate_limiter.py      RateLimiter thread-safe (req/min).
 │   │   ├── sources/             Registro de fuentes (una BD + providers por fuente).
 │   │   │   ├── base.py              SourceSpec.
@@ -369,6 +370,7 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 | `POLYGON_API_KEY`, `POLYGON_REQUESTS_PER_MINUTE` | `api` | Habilita polling de la fuente `yfinance`. |
 | `FINNHUB_API_KEY`, `FINNHUB_REQUESTS_PER_MINUTE` | `api` | Habilita polling de la fuente `finnhub`. |
 | `OPENBB_PROVIDER`, `OPENBB_API_KEY` | `api` | Provider subyacente de OpenBB. |
+| `BEA_API_KEY` | `api` (`fetch_data`) | Descarga del índice de precios PCE (inflación) a `data/raw/bea_pce_monthly.csv`. |
 | `POLL_INTERVAL_SECONDS`, `POLYGON_LOOKBACK_DAYS`, `BACKFILL_START`, `DEFAULT_SOURCE` | `api` | Cadencia e historial. |
 | `REFRESH_SECONDS` | `app` | Intervalo del `dcc.Interval`. |
 | `LOG_LEVEL` | `api`, `app` | Nivel loguru. |
@@ -383,7 +385,8 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 - `api/tests/test_sources.py`: `test_registry_default_and_lookup`, `test_repo_routes_to_source_database`, `test_openbb_frame_to_bars`, `test_finnhub_quote_to_bar`.
 - `app/tests/test_axes.py`: `test_assign_axes`, `test_axis_layout`, `test_year_window`, `test_timeline_two_units`, `test_apply_relayout`.
 - `app/tests/test_indicator_info.py`: `test_all_symbols_have_info`, `test_fallback`.
-- `api/tests/test_fetch_data.py`: `test_parse_args_defaults_and_flags`, `test_select_specs`.
+- `api/tests/test_fetch_data.py`: `test_parse_args_defaults_and_flags`, `test_select_specs`, `test_bea_selection`, `test_pull_inflation_writes_csv`.
+- `api/tests/test_bea.py`: periodos BEA, filtrado de series, errores del API, construcción de la URL (sin red).
 - `validacion/tests/test_validar_datos.py`: tipos, rangos nominales, duplicados/nulos, congruencia temporal, avisos y comparación entre fuentes.
 - `limpieza/tests/test_limpiar_datos.py`: promedio iterativo, bordes/huecos largos, calendario NYSE, flujo completo.
 - Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `clean-data` (limpieza + validación de `data/interim`), `eda` (ejecuta notebooks + HTML), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.

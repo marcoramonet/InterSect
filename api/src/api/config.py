@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     openbb_provider: str = "yfinance"
     openbb_api_key: str = ""
+    bea_api_key: str = ""  # inflación (PCE) desde apps.bea.gov; vacío = se omite
     default_source: str = "yfinance"
 
     backfill_start: date = date(2018, 1, 1)
