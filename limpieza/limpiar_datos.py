@@ -3,7 +3,7 @@
 Pasos por fuente:
  1. Normaliza texto (símbolo en mayúsculas, proveedor en minúsculas, sin espacios) y tipos.
  2. Descarta filas inservibles: sin símbolo/fecha, símbolo fuera del catálogo, días SIN sesión NYSE
-    (fines de semana y feriados) y fechas fuera de [primer dato (≥ BACKFILL_START), último dato].
+    (fines de semana y feriados) y fechas fuera de [primer dato (≥ START), último dato].
  3. Valores imposibles (precio ≤ 0 o no finito, volumen < 0) se marcan como faltantes.
  4. Duplicados (symbol, ts): se conserva la última fila del archivo.
  5. Reindexa cada símbolo al calendario de sesiones NYSE → los días de trading ausentes aparecen
@@ -27,8 +27,8 @@ import pandas_market_calendars as mcal
 from loguru import logger
 
 SYMBOLS = ["IBM", "JPM", "JNJ", "HD", "KO", "XOM", "CAT", "DIS", "LIN", "PLD", "NEE"]
-SOURCES = ["yfinance", "finnhub", "openbb"]
-START = pd.Timestamp("2018-01-01")      # BACKFILL_START
+SOURCES = ["yfinance", "polygon", "finnhub", "openbb"]
+START = pd.Timestamp("1962-01-01")      # dato más antiguo de las APIs (yfinance/openbb, period="max")
 MAX_GAP = 7                             # sesiones consecutivas máximas a imputar
 COLUMNS = ["symbol", "ts", "value", "volume", "source"]
 

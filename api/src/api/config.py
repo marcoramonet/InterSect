@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     finnhub_api_key: str = ""
     finnhub_requests_per_minute: int = 60
     db_name_finnhub: str = "intersect_finnhub"
+    db_name_polygon: str = "intersect_polygon"
     poll_interval_seconds: int = 300
     polygon_lookback_days: int = 5
 

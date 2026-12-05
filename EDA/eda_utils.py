@@ -136,8 +136,9 @@ def small_multiples(wide: pd.DataFrame, title: str, ylabel: str = "", ncols: int
     for ax in list(axes.flat)[len(cols):]:
         ax.axis("off")
     span_years = (wide.index.max() - wide.index.min()).days / 365
+    step = 10 if span_years > 30 else 2 if span_years > 4 else 1
     for ax in axes.flat:  # años espaciados para que no se encimen las etiquetas
-        ax.xaxis.set_major_locator(mdates.YearLocator(2 if span_years > 4 else 1))
+        ax.xaxis.set_major_locator(mdates.YearLocator(step))
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     fig.suptitle(title, x=0.01, ha="left", fontsize=13, fontweight="bold", color=TEXT)
     fig.tight_layout()

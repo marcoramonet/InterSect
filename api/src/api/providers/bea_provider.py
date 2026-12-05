@@ -4,8 +4,10 @@ Requiere una UserID gratuita: https://apps.bea.gov/api/signup/ → variable BEA_
 Usa solo la biblioteca estándar (urllib) para no agregar dependencias a la imagen.
 """
 import json
+import time
 from collections.abc import Callable
 from datetime import date
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -65,15 +67,23 @@ class BeaClient:
         self._key, self._timeout, self._open = api_key, timeout, opener
 
     # Llama GetData del dataset NIPA y devuelve el JSON crudo.
-    def nipa(self, table: str, frequency: str, years: list[int]) -> dict:
+    # `years=None` sends Year=ALL (every year BEA publishes; PCE monthly starts in 1959).
+    def nipa(self, table: str, frequency: str, years: list[int] | None = None) -> dict:
         query = urlencode({
             "UserID": self._key, "method": "GetData", "datasetname": "NIPA", "TableName": table,
-            "Frequency": frequency, "Year": ",".join(map(str, years)), "ResultFormat": "JSON",
+            "Frequency": frequency, "Year": "ALL" if years is None else ",".join(map(str, years)),
+            "ResultFormat": "JSON",
         })
-        with self._open(f"{BEA_URL}?{query}", timeout=self._timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        for attempt in range(3):  # BEA answers 503 intermittently; retry with a short backoff
+            try:
+                with self._open(f"{BEA_URL}?{query}", timeout=self._timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except HTTPError as exc:
+                if exc.code < 500 or attempt == 2:
+                    raise
+                time.sleep(5 * (attempt + 1))
 
-    # Índices de precios PCE mensuales (general y subyacente) desde start_year hasta el año actual.
-    def pce_price_index(self, start_year: int, end_year: int | None = None) -> pd.DataFrame:
-        years = list(range(start_year, (end_year or date.today().year) + 1))
+    # Índices de precios PCE mensuales (general y subyacente); sin start_year pide Year=ALL.
+    def pce_price_index(self, start_year: int | None = None, end_year: int | None = None) -> pd.DataFrame:
+        years = None if start_year is None else list(range(start_year, (end_year or date.today().year) + 1))
         return parse_response(self.nipa(PCE_TABLE, "M", years), PCE_SERIES)

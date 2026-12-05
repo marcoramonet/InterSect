@@ -38,7 +38,7 @@ def test_type_error_on_non_numeric_price():
     ("volume", -5, "volumen negativo"),
     ("symbol", "AAPL", "símbolo fuera del catálogo"),
     ("source", "finnhub", "proveedor no esperado"),
-    ("ts", pd.Timestamp("2017-12-29"), "fecha anterior"),
+    ("ts", pd.Timestamp("1961-12-29"), "fecha anterior"),
     ("ts", pd.Timestamp("2030-01-02"), "fecha en el futuro"),
     ("ts", pd.Timestamp("2024-01-06"), "fin de semana"),
 ])

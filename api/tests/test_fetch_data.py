@@ -48,7 +48,7 @@ def test_bea_selection():
     assert [s.name for s in select_specs(reg, "bea,openbb")] == ["openbb"]
 
 
-# pull_inflation writes data/raw/bea_pce_monthly.csv starting one year before BACKFILL_START.
+# pull_inflation writes data/raw/bea_pce_monthly.csv requesting every year (Year=ALL).
 def test_pull_inflation_writes_csv(tmp_path):
     import pandas as pd
 
@@ -56,11 +56,11 @@ def test_pull_inflation_writes_csv(tmp_path):
     from api.fetch_data import pull_inflation
 
     class FakeClient:
-        def pce_price_index(self, start_year):
+        def pce_price_index(self, start_year=None):
             self.start = start_year
-            return pd.DataFrame({"ts": [date(2017, 1, 1)], "series_code": ["DPCERG"], "series": ["PCE"],
-                                 "line": [1], "value": [100.0], "unit": ["Fisher Price Index"]})
+            return pd.DataFrame({"ts": [date(1959, 1, 1)], "series_code": ["DPCERG"], "series": ["PCE"],
+                                 "line": [1], "value": [15.0], "unit": ["Fisher Price Index"]})
 
     fake = FakeClient()
-    n = pull_inflation(Settings(backfill_start=date(2018, 1, 1)), tmp_path, client=fake)
-    assert n == 1 and fake.start == 2017 and (tmp_path / "bea_pce_monthly.csv").exists()
+    n = pull_inflation(Settings(), tmp_path, client=fake)
+    assert n == 1 and fake.start is None and (tmp_path / "bea_pce_monthly.csv").exists()

@@ -21,16 +21,17 @@ from loguru import logger
 
 # --- Dominio esperado (espejo de api/src/api/sources/schema.py::SEED y registry.py) -------------
 SYMBOLS = ["IBM", "JPM", "JNJ", "HD", "KO", "XOM", "CAT", "DIS", "LIN", "PLD", "NEE"]
-# Proveedores que pueden escribir en cada base: backfill + polling realtime.
+# Proveedor que puede escribir en cada base: uno solo por fuente (las fuentes no se mezclan).
 SOURCES_BY_FILE = {
-    "yfinance": {"yfinance", "polygon"},
-    "finnhub": {"yfinance", "finnhub"},
+    "yfinance": {"yfinance"},
+    "polygon": {"polygon"},
+    "finnhub": {"finnhub"},
     "openbb": {"openbb"},
 }
 COLUMNS = ["symbol", "ts", "value", "volume", "source"]
 
 # --- Rangos nominales -------------------------------------------------------------------------
-START = pd.Timestamp("2018-01-01")      # BACKFILL_START
+START = pd.Timestamp("1962-01-01")      # dato más antiguo de las APIs (yfinance/openbb, period="max")
 MAX_PRICE = 100_000.0                   # cota de cordura para acciones del Dow (USD)
 MAX_VOLUME = 5_000_000_000              # acciones/día; ninguna de estas emisoras se acerca
 ERROR_RETURN = 0.50                     # |rendimiento diario| > 50%: casi seguro error/split sin ajustar

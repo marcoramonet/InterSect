@@ -147,7 +147,7 @@ InterSect/
 |---|---|---|
 | `main.py` | `lifespan(app)` | Al arrancar: `setup_logging` → `start_scheduler(settings)`. Al apagar: `scheduler.shutdown(wait=False)`. |
 | `main.py` | `app` | `FastAPI(title="InterSect API")` con routers `health` y `series`. |
-| `config.py` | `Settings` | Campos: `db_host/port/name/user/password`, `db_name_openbb`, `db_name_finnhub`, `polygon_api_key`, `polygon_requests_per_minute` (5), `finnhub_api_key`, `finnhub_requests_per_minute` (60), `poll_interval_seconds` (300), `polygon_lookback_days` (5), `openbb_provider` (yfinance), `openbb_api_key`, `default_source` (yfinance), `backfill_start` (2018-01-01), `log_level`. |
+| `config.py` | `Settings` | Campos: `db_host/port/name/user/password`, `db_name_openbb`, `db_name_finnhub`, `db_name_polygon`, `polygon_api_key`, `polygon_requests_per_minute` (5), `finnhub_api_key`, `finnhub_requests_per_minute` (60), `poll_interval_seconds` (300), `polygon_lookback_days` (5), `openbb_provider` (yfinance), `openbb_api_key`, `default_source` (yfinance), `backfill_start` (2018-01-01), `log_level`. |
 | `config.py` | `Settings.url_for(database)` / `database_url` | URL `mysql+pymysql://user:pass@host:port/db`. |
 | `config.py` | `get_settings()` | Singleton con `lru_cache`. |
 | `db.py` | `get_engine(database=None)` | Un `Engine` por nombre de BD (`lru_cache`), `pool_pre_ping`, `pool_recycle=1800`. |
@@ -188,7 +188,7 @@ Contrato común: `DataProvider.fetch_daily(symbols, start, end) -> list[Bar]`, c
 | Símbolo | Descripción |
 |---|---|
 | `SourceSpec(name, label, database, backfill, realtime=None)` | Dataclass inmutable: una fuente = una BD + provider histórico + provider de polling opcional. |
-| `build_specs(settings)` | Construye el catálogo (tabla abajo). Polygon/Finnhub se omiten (`None`) si no hay clave. |
+| `build_specs(settings)` | Construye el catálogo (tabla abajo). Un solo proveedor por fuente (nunca se mezclan); Polygon/Finnhub no se registran si no hay clave. |
 | `SourceRegistry(specs, default)` | `get(name)`, `all()`, `repository(name)` → `Repository(get_engine(spec.database))`. |
 | `get_registry()` | Singleton cacheado desde `Settings`. |
 | `schema.ensure_schema(engine)` | Ejecuta `DDL` (indicators, observations) e `INSERT IGNORE` de `SEED` (11 tickers) — idempotente, se corre por cada BD al arrancar. |
@@ -197,8 +197,9 @@ Contrato común: `DataProvider.fetch_daily(symbols, start, end) -> list[Bar]`, c
 
 | name | label | Base de datos | Backfill | Realtime (poll) | Requiere |
 |---|---|---|---|---|---|
-| `yfinance` | Yahoo Finance (+ Polygon) | `DB_NAME` (`intersect`) | `YFinanceProvider` | `PolygonProvider` o `None` | `POLYGON_API_KEY` para polling |
-| `finnhub` | Finnhub (+ yfinance) | `DB_NAME_FINNHUB` | `YFinanceProvider` | `FinnhubProvider` o `None` | `FINNHUB_API_KEY` para polling |
+| `yfinance` | Yahoo Finance | `DB_NAME` (`intersect`) | `YFinanceProvider` (`period="max"`) | `YFinanceProvider` | — |
+| `polygon` | Polygon | `DB_NAME_POLYGON` (`intersect_polygon`) | `PolygonProvider` (Aggregates, ~2 años en plan gratuito) | `PolygonProvider` (grouped daily) | `POLYGON_API_KEY` |
+| `finnhub` | Finnhub | `DB_NAME_FINNHUB` | `FinnhubProvider` (`/stock/candle`; 403 en plan gratuito → sin historia) | `FinnhubProvider` (quote) | `FINNHUB_API_KEY` |
 | `openbb` | OpenBB (`<provider>`) | `DB_NAME_OPENBB` | `OpenBBProvider` | `OpenBBProvider` | clave según provider |
 
 ### 4.6 Servicios — `services/`
@@ -348,10 +349,10 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 
 **(a) Arranque de `api`**
 `main.lifespan` → `start_scheduler` → `build_ingestions`: por cada fuente `ensure_schema(BD)` y job `backfill-<src>`
-→ `IngestionService.run_backfill` → `YFinanceProvider/OpenBBProvider.fetch_daily(2018→hoy)` → `Repository.upsert_bars`.
+→ `IngestionService.run_backfill` → `<provider>.fetch_history` (sin datos: todo el historial) / `fetch_daily` (rezagados) → `Repository.upsert_bars`.
 
 **(b) Polling** (cada `POLL_INTERVAL_SECONDS`)
-`poll_recent` → provider realtime (`Polygon` / `Finnhub` / `OpenBB`) → `upsert_bars` (actualiza barras recientes)
+`poll_recent` → provider de la misma fuente (`yfinance` / `Polygon` / `Finnhub` / `OpenBB`) → `upsert_bars` (actualiza barras recientes)
 → `pollstate.record_tick` (muestra en memoria por símbolo) → `pollstate.mark_polled`.
 
 **(c) Dashboard** (cada `REFRESH_SECONDS`)

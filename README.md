@@ -4,9 +4,9 @@ Dashboard (Dash) para explorar correlaciones entre indicadores de mercado en ser
 
 ## Arquitectura
 - `db`: MySQL 8.4 (esquema + 11 tickers en `db/init/`).
-- `api`: FastAPI + APScheduler. Backfill 2018→hoy con yfinance (idempotente, upsert) y polling de Polygon
-  (`polygon-api-client`) cada `POLL_INTERVAL_SECONDS`, respetando el límite de 5 req/min del plan gratuito
-  (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
+- `api`: FastAPI + APScheduler. Una fuente por proveedor (yfinance, Polygon, Finnhub, OpenBB), cada una con su
+  backfill (idempotente, upsert) y polling cada `POLL_INTERVAL_SECONDS` usando solo ese proveedor; Polygon respeta
+  el límite de 5 req/min del plan gratuito (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
   `/correlation/matrix`, `/correlation/rolling`.
 - `app`: Dash; solo habla con la API. Un eje vertical por unidad (color-coded), ventana de años editable,
   matriz de correlación de Pearson y correlación móvil.
@@ -113,7 +113,11 @@ Cada servicio (`api/`, `app/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; d
 
 ## Fuentes de datos
 La API mantiene un registro de fuentes (`api/src/api/sources/registry.py`); cada una tiene su propia base MySQL
-(`intersect` para yfinance+Polygon, `intersect_openbb` para OpenBB) y su propio backfill/polling. Todos los endpoints
+(`intersect` para yfinance, `intersect_polygon`, `intersect_finnhub`, `intersect_openbb`) y su propio backfill/polling.
+**Las fuentes no se mezclan**: cada base y cada `data/raw/<fuente>_daily.csv` contiene solo datos de su proveedor,
+aunque eso deje años sin cubrir (Polygon gratuito: ~2 años; Finnhub gratuito: solo cotización actual, sin velas
+históricas). `make data` borra de cada base las filas de otros proveedores. Volúmenes MySQL creados antes de
+`intersect_polygon`: correr `make fix-db-grants` una vez. Todos los endpoints
 aceptan `?source=<nombre>` (por defecto `DEFAULT_SOURCE`); `GET /sources` lista las disponibles. El dashboard
 permite elegir una sola fuente y consulta la base correspondiente.
 

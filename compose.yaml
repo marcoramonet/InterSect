@@ -11,6 +11,7 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD}
       DB_NAME_OPENBB: ${DB_NAME_OPENBB:-intersect_openbb}
       DB_NAME_FINNHUB: ${DB_NAME_FINNHUB:-intersect_finnhub}
+      DB_NAME_POLYGON: ${DB_NAME_POLYGON:-intersect_polygon}
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init:/docker-entrypoint-initdb.d:ro
