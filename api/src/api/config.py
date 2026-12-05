@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     openbb_api_key: str = ""
     bea_api_key: str = ""  # inflación (PCE) desde apps.bea.gov; vacío = se omite
     default_source: str = "yfinance"
+    model_url: str = "http://localhost:8001"  # servicio de modelo (en compose: http://modelo:8001)
 
     backfill_start: date = date(2018, 1, 1)
     log_level: str = "INFO"

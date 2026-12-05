@@ -60,3 +60,29 @@ def fetch_status(source: str | None = None) -> dict:
     except requests.RequestException:
         logger.warning("API status unavailable")
         return {}
+
+
+# Price forecast with 80/95% band for one symbol (proxied by the API to the model service).
+def fetch_forecast(symbol: str) -> dict:
+    return _get("/forecast", symbol=symbol)
+
+
+# Production model: version, champions, gates and validation/holdout metrics.
+def fetch_model() -> dict:
+    return _get("/model")
+
+
+# Rolling interval coverage and error vs random walk (holdout and live) for a symbol and horizon.
+def fetch_monitoring(symbol: str | None, h: int = 1) -> dict:
+    return _get("/monitoring", symbol=symbol, h=h)
+
+
+# Human-readable reason from a failed request (FastAPI `detail` when present).
+def error_detail(exc: requests.RequestException) -> str:
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        try:
+            return str(resp.json().get("detail", resp.text))
+        except ValueError:
+            return resp.text or str(exc)
+    return "API no disponible."

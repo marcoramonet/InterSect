@@ -1,17 +1,19 @@
 COMPOSE ?= docker compose
 SERVICES := api app
-PY_PROJECTS := api app validacion limpieza EDA
-TEST_PROJECTS := api app validacion limpieza
+PY_PROJECTS := api app validacion limpieza EDA modelo
+TEST_PROJECTS := api app validacion limpieza modelo
 S ?=
 DATA_ARGS ?=
+TRAIN_ARGS ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help env config build run run-logs pause unpause stop start down reset-db restart rebuild \
-	ps logs health status urls mysql shell install test lint lint-fix dev-app dev-api fix-db-grants data validate clean-data eda
+	ps logs health status urls mysql shell install test lint lint-fix dev-app dev-api fix-db-grants data validate clean-data eda \
+	train model
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
-	@echo "\nVariables: S=<servicio> (api|app|db) para restart/rebuild/logs/shell; NOCACHE=1 para build; DATA_ARGS=<flags> para data (ver: python -m api.fetch_data --help)"
+	@echo "\nVariables: S=<servicio> (api|app|db) para restart/rebuild/logs/shell; NOCACHE=1 para build; DATA_ARGS=<flags> para data (ver: python -m api.fetch_data --help); TRAIN_ARGS=<flags> para train"
 
 env: ## Crea .env desde .env.example si no existe
 	@test -f .env && echo ".env ya existe" || (cp .env.example .env && echo ".env creado: edita contraseñas y POLYGON_API_KEY")
@@ -110,6 +112,16 @@ eda: ## Ejecuta los notebooks de EDA/ en USD reales (requiere make data con BEA_
 	cd EDA && for nb in 0*.ipynb; do uv run jupyter nbconvert --to notebook --execute --inplace \
 		--ExecutePreprocessor.kernel_name=intersect-eda --ExecutePreprocessor.timeout=600 $$nb || exit 1; done
 	cd EDA && uv run jupyter nbconvert --to html --output-dir reportes 0*.ipynb
+
+train: ## Entrena y evalúa el modelo (walk-forward + holdout) en contenedor → ./modelos; promueve si pasa las compuertas (TRAIN_ARGS="--force")
+	mkdir -p modelos
+	$(COMPOSE) run --rm --no-deps --build -e GIT_SHA=$$(git rev-parse --short HEAD) \
+		modelo python -m modelo.entrenar $(TRAIN_ARGS)
+
+model: ## Versión en producción, campeones y compuertas (requiere make run)
+	@curl -s localhost:8000/model | python3 -c "import json,sys; d=json.load(sys.stdin); m=d.get('metadata',{}); \
+		print(json.dumps({'version': d.get('version'), 'detalle': d.get('detail'), 'campeones': m.get('campeones'), \
+		'compuertas': m.get('compuertas')}, indent=2, ensure_ascii=False))"
 
 fix-db-grants: ## Crea bases/permisos faltantes en un volumen MySQL existente
 	$(COMPOSE) up -d db

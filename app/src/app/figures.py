@@ -5,7 +5,6 @@ import plotly.graph_objects as go
 
 from app.axes import SERIES_PALETTE, assign_axes, build_axis_layout
 
-
 BASE = {"template": "plotly_dark", "paper_bgcolor": "rgba(0,0,0,0)", "plot_bgcolor": "rgba(0,0,0,0)",
         "font": {"color": "#e6ebf5"},
         "hoverlabel": {"bgcolor": "#1a2540", "bordercolor": "#38bdf8", "font": {"color": "#e6ebf5", "size": 13}}}
@@ -135,4 +134,53 @@ def microscope_figure(symbol: str, data: dict, zoom: float, revision: str, view:
                       xaxis={"tickformat": "%H:%M:%S", "hoverformat": "%H:%M:%S", "title": "Hora (UTC)"},
                       yaxis={"range": [center - half, center + half], "tickformat": ",.4f", "title": "Variación (%)" if pct else "Precio",
                              "ticksuffix": "%" if pct else ""})
+    return fig
+
+
+# Forecast cone: recent nominal closes + central path and 80/95% bands for h = 1..H sessions.
+def forecast_fan(data: dict, revision: str | None = None) -> go.Figure:
+    pts = data["puntos"]
+    hist = data["historia"]
+    x = [data["ts_origen"]] + [p["ts_objetivo"] for p in pts]
+    base = data["precio_base"]
+    band = lambda key: [base] + [p[key] for p in pts]  # noqa: E731
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=hist["ts"], y=hist["values"], mode="lines", name="Precio de cierre",
+                             line={"color": "#e6ebf5", "width": 1.6}))
+    for lvl, alpha in (("95", 0.16), ("80", 0.30)):
+        fig.add_trace(go.Scatter(x=x, y=band(f"hi{lvl}"), mode="lines", line={"width": 0},
+                                 showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=band(f"lo{lvl}"), mode="lines", line={"width": 0}, fill="tonexty",
+                                 fillcolor=f"rgba(56, 189, 248, {alpha})", name=f"Intervalo {lvl}%",
+                                 customdata=band(f"hi{lvl}"),
+                                 hovertemplate=f"{lvl}%: %{{y:,.2f}} – %{{customdata:,.2f}}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=x, y=band("centro"), mode="lines+markers", name="Pronóstico central",
+                             line={"color": "#38bdf8", "width": 2, "dash": "dot"}, marker={"size": 5},
+                             hovertemplate="%{y:,.2f}<extra>central</extra>"))
+    fig.update_layout(**BASE, height=460, hovermode="x unified", uirevision=revision, margin={"t": 50},
+                      title=f'Pronóstico {data["symbol"]} · {len(pts)} sesiones · {data["unidad"]}',
+                      legend={"orientation": "h", "y": -0.15}, yaxis={"title": data["unidad"], "tickformat": ",.2f"})
+    return fig
+
+
+# Rolling coverage of the 80/95% intervals: holdout (offline) and live forecasts vs nominal targets.
+def monitoring_figure(mon: dict, revision: str | None = None) -> go.Figure:
+    fig = go.Figure()
+    styles = {"offline": ("Holdout", "solid"), "online": ("En vivo", "dot")}
+    for key, (label, dash) in styles.items():
+        d = mon.get(key) or {}
+        if not d.get("ts"):
+            continue
+        for lvl, color in (("95", "#38bdf8"), ("80", "#818cf8")):
+            fig.add_trace(go.Scatter(x=d["ts"], y=[v * 100 for v in d[f"cobertura{lvl}"]], mode="lines",
+                                     name=f"{label} · {lvl}%", line={"color": color, "dash": dash, "width": 1.8}))
+    if not fig.data:
+        return empty_figure("Sin pronósticos evaluables todavía.", revision)
+    for lvl in (95, 80):
+        fig.add_hline(y=lvl, line_dash="dash", line_color="#8b97b1", annotation_text=f"meta {lvl}%",
+                      annotation_position="bottom right")
+    fig.update_layout(**BASE, height=320, hovermode="x unified", uirevision=revision, margin={"t": 50},
+                      title=f'Monitoreo · cobertura móvil ({mon.get("h", 1)} sesión/es, ventana 20)',
+                      legend={"orientation": "h", "y": -0.25},
+                      yaxis={"title": "Cobertura (%)", "range": [0, 105], "ticksuffix": "%"})
     return fig

@@ -8,8 +8,11 @@ Dashboard (Dash) para explorar correlaciones entre indicadores de mercado en ser
   backfill (idempotente, upsert) y polling cada `POLL_INTERVAL_SECONDS` usando solo ese proveedor; Polygon respeta
   el límite de 5 req/min del plan gratuito (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
   `/correlation/matrix`, `/correlation/rolling`.
+- `modelo`: FastAPI + APScheduler. Servicio de inferencia que carga el modelo en producción (`modelos/PRODUCCION`,
+  generado con `make train`), pronostica el precio de las 11 emisoras a 1–5 sesiones con banda 80/95% y guarda cada
+  pronóstico en la tabla `forecasts` para monitorearlo. La API lo expone en `/forecast`, `/model` y `/monitoring`.
 - `app`: Dash; solo habla con la API. Un eje vertical por unidad (color-coded), ventana de años editable,
-  matriz de correlación de Pearson y correlación móvil.
+  matriz de correlación de Pearson, correlación móvil y sección **Pronóstico** (cono de precio + monitoreo).
 
 ## Comandos
 Todos desde la raíz del proyecto (requiere Docker con Compose v2).
@@ -100,8 +103,45 @@ extrapolado después del último dato publicado. Para repetir el análisis en no
 | `05_correlaciones` | Correlación de rendimientos, PCA, correlación móvil, adelanto/rezago, Granger. |
 | `06_conclusiones` | Hallazgos y decisiones para el modelado. |
 
+### Modelado (`make train`)
+Pronóstico del **precio a 1–5 sesiones con banda de incertidumbre** (`modelo/`, proyecto uv que se ejecuta en contenedor).
+Requiere `make data` (con `BEA_API_KEY`) y `make clean-data`.
+
+Por qué una banda: el EDA mostró que el rendimiento casi no tiene memoria (ningún modelo le gana de forma consistente al
+*random walk*), pero la volatilidad sí es predecible. Por eso el modelo tiene dos partes, ambas en rendimiento log real:
+
+| Parte | Candidatos | Elección |
+|---|---|---|
+| Centro μ_h (rendimiento esperado) | Random walk, media histórica, AR(1) directo, boosting global (`HistGradientBoostingRegressor`, 11 emisoras) | Menor Theil's U vs random walk; si ninguno baja de 1, se usa el random walk |
+| Ancho σ_h (volatilidad) | Vol. móvil 21 d (ingenua), HAR-RV, GARCH(1,1)-t por emisora, boosting sobre log de varianza realizada | Menor QLIKE |
+
+Los intervalos son μ + σ·q, con cuantiles q calibrados empíricamente; el precio nominal se reconstruye con la inflación
+PCE esperada. Variables: rezagos de rendimiento, volatilidades móviles, volumen, factor de mercado, inflación a/a y calendario.
+
+| Paso | Detalle |
+|---|---|
+| Validación | Walk-forward con ventana expansiva y reentrenamiento anual (un fold por año desde 2010), purgado para que ningún objetivo cruce el corte. |
+| Holdout | Últimos meses (desde `INICIO_HOLDOUT`, 2026-06-01), sin usar hasta el final. |
+| Métricas | MAE, RMSE, Theil's U, precisión direccional (centro); QLIKE (volatilidad); cobertura y ancho de los intervalos. |
+| Compuertas | Cobertura del 95% en holdout dentro de ±5 pp y volatilidad del campeón no peor que la ingenua. Si fallan, se guarda sin promover. |
+| Artefacto | `modelos/<AAAAMMDD-HHMMSS>-<git sha>/`: modelos, calibración, métricas, `metadata.json` (hash de datos, versiones de librerías, semilla), `holdout.csv` y `reporte.md`. `modelos/PRODUCCION` apunta a la versión servida. |
+| Servicio | Cada 15 min recarga `PRODUCCION` si cambió, lee las últimas sesiones de MySQL, pronostica y guarda en `forecasts`. |
+| Monitoreo | `/monitoring`: cobertura móvil de los intervalos y error vs random walk, en el holdout y en vivo (pronósticos guardados contra el precio realizado). |
+
+| Uso | Comando |
+|---|---|
+| Entrenar, evaluar y promover (≈4 min) | `make train` |
+| Promover aunque fallen las compuertas | `make train TRAIN_ARGS="--force"` |
+| Ver el reporte del último modelo | `cat modelos/$(cat modelos/PRODUCCION)/reporte.md` |
+| Servir (el servicio toma el modelo nuevo sin reiniciar) | `make run` |
+| Versión en producción, campeones y compuertas | `make model` |
+| Pronóstico y monitoreo por API | `curl "localhost:8000/forecast?symbol=IBM"` · `curl "localhost:8000/monitoring?symbol=IBM&h=1"` |
+| Entrenar sin Docker | `cd modelo && uv run python -m modelo.entrenar` |
+
+Flujo completo desde cero: `make env` → `make data` → `make clean-data` → `make train` → `make run`.
+
 ## Desarrollo
-Cada servicio (`api/`, `app/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; dentro de su carpeta:
+Cada servicio (`api/`, `app/`, `modelo/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; dentro de su carpeta:
 
 | Tarea | Comando |
 |---|---|

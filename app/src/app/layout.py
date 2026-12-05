@@ -4,7 +4,6 @@ from dash import dcc, html
 
 from app.config import SETTINGS
 
-
 VIEW_OPTIONS = [{"label": "Precio (USD)", "value": "price"}, {"label": "% diferencia", "value": "pct"}]
 
 
@@ -65,6 +64,19 @@ def build_layout() -> html.Div:
                       dcc.Input(id="window", type="number", value=60, min=5, max=500, debounce=True)]),
         ], style={"display": "flex", "gap": "24px", "alignItems": "flex-end"}),
         dcc.Graph(id="rolling"),
+        html.H3("Pronóstico"),
+        html.Div([
+            html.Div([html.Label("Emisora"), dcc.Dropdown(id="fc-symbol", clearable=False)],
+                     style={"flex": "1", "minWidth": "180px"}),
+            html.Div([html.Label("Monitoreo a"),
+                      dcc.RadioItems(id="fc-h", value=1, inline=True, options=[
+                          {"label": "1 sesión", "value": 1}, {"label": "5 sesiones", "value": 5}],
+                          inputStyle={"marginLeft": "12px", "marginRight": "4px"})]),
+        ], style={"display": "flex", "gap": "24px", "alignItems": "flex-end", "flexWrap": "wrap"}),
+        html.Div(id="fc-card", style={"marginTop": "10px"}),
+        dcc.Graph(id="forecast"),
+        dcc.Graph(id="monitoring"),
+        dcc.Interval(id="fc-tick", interval=60_000),
         html.P(id="status"),
         dcc.Interval(id="tick", interval=SETTINGS.refresh_seconds * 1000),
     ], style={"flex": "1", "minWidth": "0"})

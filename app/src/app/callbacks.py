@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import requests
 from dash import Dash, Input, Output, Patch, State, ctx, html, no_update
@@ -8,14 +8,15 @@ from app import api_client
 from app.figures import (
     correlation_heatmap,
     empty_figure,
+    forecast_fan,
     microscope_figure,
+    monitoring_figure,
     pin_to_latest,
     rolling_figure,
     timeline_figure,
     to_pct,
 )
 from app.indicator_info import info_for
-
 
 LIVE_SOURCES = {"finnhub"}
 
@@ -25,7 +26,7 @@ def fmt_poll(iso: str | None) -> str:
     if not iso:
         return "—"
     t = datetime.fromisoformat(iso)
-    age = int((datetime.now(timezone.utc) - t).total_seconds())
+    age = int((datetime.now(UTC) - t).total_seconds())
     return f'{t.astimezone().strftime("%H:%M:%S")} (hace {age}s)'
 
 
@@ -34,6 +35,28 @@ def year_window(y0, y1) -> tuple[str, str]:
     y0 = int(y0 or 2018); y1 = int(y1 or date.today().year)
     y0, y1 = min(y0, y1), max(y0, y1)
     return f"{y0}-01-01", f"{y1}-12-31"
+
+
+# Model card: version, champions, holdout metrics (averaged over horizons) and promotion gates.
+def model_card(model: dict, fc: dict) -> html.Div:
+    meta, met = model["metadata"], model["metricas"]
+    centro, vol = meta["campeones"]["centro"], meta["campeones"]["volatilidad"]
+    hold = met["holdout"]["promedio_h"]
+    cob = met["cobertura_holdout"]
+    avg = lambda lvl: sum(v[lvl]["cobertura"] for v in cob.values()) / len(cob)  # noqa: E731
+    gates = " · ".join(f'{"✅" if g["ok"] else "❌"} {k}' for k, g in meta["compuertas"].items())
+    pce = " · PCE extrapolado (inflación aún sin publicar)" if fc.get("pce_extrapolado") else ""
+    return html.Div([
+        html.H4(f'Modelo {model["version"]}'),
+        html.Span(f"Centro: {centro}", className="tag"), " ",
+        html.Span(f"Volatilidad: {vol}", className="tag"),
+        html.P(f'Holdout desde {meta["inicio_holdout"]}: Theil\'s U vs random walk '
+               f'{hold["centro"][centro]["theil_u"]:.4f} · dirección {hold["centro"][centro]["direccion"]:.1%} · '
+               f'ΔQLIKE vs Vol21 {hold["volatilidad"][vol]["qlike_vs_vol21"]:+.4f} · '
+               f'cobertura 80% {avg("80"):.1%} · 95% {avg("95"):.1%}'),
+        html.P(f'Compuertas: {gates} · origen {fc["ts_origen"]} · precio base '
+               f'{fc["precio_base"]:,.2f} {fc["unidad"]}{pce}'),
+    ], className="card")
 
 
 # Registers all callbacks on the app; each reads from api_client and renders via figures.
@@ -221,6 +244,35 @@ def register_callbacks(app: Dash) -> None:
         else:
             readout = html.Span("Sin muestras en vivo todavía para esta fuente.", className="micro-meta")
         return readout, microscope_figure(symbol, data, zoom or 1, f"{source}|{symbol}|{minutes}|{zoom}|{view}", view)
+
+    # Fills the forecast symbol dropdown (the model is trained on yfinance, the default source).
+    @app.callback(Output("fc-symbol", "options"), Output("fc-symbol", "value"),
+                  Input("fc-tick", "n_intervals"), State("fc-symbol", "value"))
+    def populate_forecast(_, current):
+        if current:
+            return no_update, no_update
+        try:
+            syms = [i["symbol"] for i in api_client.fetch_indicators()]
+        except requests.RequestException:
+            return no_update, no_update
+        return syms, (syms[0] if syms else None)
+
+    # Forecast cone, model card and coverage monitoring; refreshed every minute.
+    @app.callback(Output("fc-card", "children"), Output("forecast", "figure"), Output("monitoring", "figure"),
+                  Input("fc-symbol", "value"), Input("fc-h", "value"), Input("fc-tick", "n_intervals"))
+    def update_forecast(symbol, h, _):
+        if not symbol:
+            return None, empty_figure("Selecciona una emisora."), empty_figure("")
+        try:
+            fc = api_client.fetch_forecast(symbol)
+            model = api_client.fetch_model()
+            mon = api_client.fetch_monitoring(symbol, h)
+        except requests.RequestException as e:
+            msg = api_client.error_detail(e)
+            return (html.Span(msg, style={"color": "var(--muted)"}),
+                    empty_figure(msg, "forecast"), empty_figure("", "monitoring"))
+        rev = f"{symbol}|{h}"
+        return model_card(model, fc), forecast_fan(fc, rev), monitoring_figure(mon, rev)
 
     # Auto-pins the timeline to recent data when a live source is selected (and unpins otherwise).
     @app.callback(Output("pin-latest", "n_clicks"), Input("source", "value"), prevent_initial_call=True)
