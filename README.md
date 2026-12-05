@@ -12,7 +12,9 @@ Dashboard (Dash) para explorar correlaciones entre indicadores de mercado en ser
   generado con `make train`), pronostica el precio de las 11 emisoras a 1–5 sesiones con banda 80/95% y guarda cada
   pronóstico en la tabla `forecasts` para monitorearlo. La API lo expone en `/forecast`, `/model` y `/monitoring`.
 - `app`: Dash; solo habla con la API. Un eje vertical por unidad (color-coded), ventana de años editable,
-  matriz de correlación de Pearson, correlación móvil y sección **Pronóstico** (cono de precio + monitoreo).
+  matriz de correlación de Pearson y correlación móvil. El botón **Ver pronósticos ↗** abre en una ventana nueva la
+  página http://localhost:8050/pronostico: tabla con las predicciones de las 11 emisoras, cono de precio por emisora,
+  tarjeta del modelo y monitoreo de cobertura.
 
 ## Comandos
 Todos desde la raíz del proyecto (requiere Docker con Compose v2).

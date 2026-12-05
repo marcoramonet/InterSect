@@ -107,3 +107,16 @@ input[type=number] { padding: 6px 8px; }
 .micro-meta { color: var(--muted); font-size: 13px; }
 .dash-slider-range, .dash-slider-thumb { transition: background .15s, box-shadow .15s; }
 .dash-slider-thumb:hover { box-shadow: 0 0 0 6px rgba(56, 189, 248, .2); }
+
+/* Enlace con aspecto de botón (abre la página de pronósticos) */
+a.btn { text-decoration: none; display: inline-block; white-space: nowrap; }
+
+/* Tabla de pronósticos de todas las emisoras */
+.fc-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+.fc-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 10px;
+  border-bottom: 1px solid var(--border-hi); }
+.fc-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.fc-table tr:hover td { background: var(--panel); }
+.fc-table .sym { font-weight: 700; }
+.fc-table .up { color: var(--up); }
+.fc-table .down { color: var(--down); }

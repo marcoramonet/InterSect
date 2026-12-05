@@ -17,6 +17,7 @@ from app.figures import (
     to_pct,
 )
 from app.indicator_info import info_for
+from app.layout import FORECAST_PATH, build_forecast_page, build_layout
 
 LIVE_SOURCES = {"finnhub"}
 
@@ -59,8 +60,47 @@ def model_card(model: dict, fc: dict) -> html.Div:
     ], className="card")
 
 
+# Page for a URL path (trailing slash tolerated): forecast page or the main dashboard.
+def page_for(pathname: str | None):
+    if (pathname or "/").rstrip("/") == FORECAST_PATH:
+        return build_forecast_page()
+    return build_layout()
+
+
+# Summary table of every symbol's forecast: central price (and % vs last close) and 95% range at h = 1 and H.
+def forecast_table(forecasts: list[dict]) -> html.Table | html.Span:
+    if not forecasts:
+        return html.Span("Sin pronósticos disponibles.", style={"color": "var(--muted)"})
+    H = max(p["h"] for fc in forecasts for p in fc["puntos"])
+    horizons = sorted({1, H})
+    head = ["Emisora", "Origen", "Último cierre"]
+    for h in horizons:
+        head += [f"Central a {h} {'sesiones' if h > 1 else 'sesión'}", f"Rango 95% a {h}"]
+    head.append("σ diaria")
+    rows = []
+    for fc in sorted(forecasts, key=lambda f: f["symbol"]):
+        pts = {p["h"]: p for p in fc["puntos"]}
+        base = fc["precio_base"]
+        cells = [html.Td(fc["symbol"], className="sym"), html.Td(str(fc["ts_origen"])), html.Td(f"{base:,.2f}")]
+        for h in horizons:
+            p = pts[h]
+            chg = (p["centro"] / base - 1) * 100
+            cells += [html.Td([f'{p["centro"]:,.2f} ',
+                               html.Span(f"({chg:+.2f}%)", className="up" if chg >= 0 else "down")]),
+                      html.Td(f'{p["lo95"]:,.2f} – {p["hi95"]:,.2f}')]
+        cells.append(html.Td(f'{pts[1]["sigma"] * 100:.2f}%'))
+        rows.append(html.Tr(cells))
+    return html.Table([html.Thead(html.Tr([html.Th(c) for c in head])), html.Tbody(rows)],
+                      className="fc-table")
+
+
 # Registers all callbacks on the app; each reads from api_client and renders via figures.
 def register_callbacks(app: Dash) -> None:
+    # Router: /pronostico renders the forecast page; any other path, the dashboard.
+    @app.callback(Output("page-content", "children"), Input("url", "pathname"))
+    def render_page(pathname):
+        return page_for(pathname)
+
     # Loads the available sources once and selects the default (single selection).
     @app.callback(Output("source", "options"), Output("source", "value"),
                   Input("tick", "n_intervals"), State("source", "value"))
@@ -256,6 +296,19 @@ def register_callbacks(app: Dash) -> None:
         except requests.RequestException:
             return no_update, no_update
         return syms, (syms[0] if syms else None)
+
+    # Table with every symbol's forecast; refreshed every minute.
+    @app.callback(Output("fc-table", "children"), Input("fc-symbol", "options"), Input("fc-tick", "n_intervals"))
+    def update_forecast_table(symbols, _):
+        if not symbols:
+            return html.Span("Cargando emisoras…", style={"color": "var(--muted)"})
+        forecasts = []
+        for sym in symbols:
+            try:
+                forecasts.append(api_client.fetch_forecast(sym))
+            except requests.RequestException as e:
+                return html.Span(api_client.error_detail(e), style={"color": "var(--muted)"})
+        return forecast_table(forecasts)
 
     # Forecast cone, model card and coverage monitoring; refreshed every minute.
     @app.callback(Output("fc-card", "children"), Output("forecast", "figure"), Output("monitoring", "figure"),

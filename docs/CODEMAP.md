@@ -148,8 +148,9 @@ InterSect/
     │   ├── config.py            SETTINGS (API_URL, REFRESH_SECONDS, LOG_LEVEL, first_year=2018).
     │   ├── logging_setup.py     Igual que en api (loguru + InterceptHandler).
     │   ├── api_client.py        Funciones fetch_* → endpoints de la API (único camino a datos).
-    │   ├── layout.py            Esqueleto estático de la página (ids de componentes).
-    │   ├── callbacks.py         Toda la lógica reactiva (12 callbacks).
+    │   ├── layout.py            build_root (dcc.Location + page-content), build_layout (dashboard, /) y
+    │   │                        build_forecast_page (/pronostico, abierta en ventana nueva desde el botón open-forecast).
+    │   ├── callbacks.py         Toda la lógica reactiva: render_page (enrutado por URL) + callbacks de cada página.
     │   ├── figures.py           Constructores de figuras Plotly.
     │   ├── axes.py              Estilos por unidad y asignación de ejes Y múltiples.
     │   ├── indicator_info.py    Industria/descripción estática por ticker (panel lateral).
@@ -157,7 +158,8 @@ InterSect/
     └── tests/
         ├── test_axes.py         assign_axes, build_axis_layout, year_window, timeline 2 unidades, apply_relayout.
         ├── test_indicator_info.py  Todos los símbolos semilla tienen info; fallback.
-        └── test_forecast_figures.py  Cono de pronóstico, figura de monitoreo y tarjeta del modelo.
+        ├── test_forecast_figures.py  Cono de pronóstico, figura de monitoreo y tarjeta del modelo.
+        └── test_pages.py        Enrutado, dashboard sin cambios + enlace, callbacks por página, tabla de pronósticos.
 ```
 
 ---
@@ -408,7 +410,7 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 → `Repository` / `pollstate` → JSON → `figures.*` → `dcc.Graph`.
 
 **(d) Modelo** — `make data → make clean-data → make train` (offline) → `modelos/PRODUCCION`; en línea, `modelo.servicio.ciclo`
-→ `forecasts`; el dashboard (`dcc.Interval#fc-tick`, 60 s) → `GET /forecast | /model | /monitoring` (api) → `modelo`.
+→ `forecasts`; la página `/pronostico` (`dcc.Interval#fc-tick`, 60 s) → `GET /forecast | /model | /monitoring` (api) → `modelo`.
 
 ---
 

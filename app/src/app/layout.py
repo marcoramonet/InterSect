@@ -14,7 +14,10 @@ def build_layout() -> html.Div:
         style={"width": "90px"},
     )
     main = html.Div([
-        html.H1("InterSect · Correlación de indicadores de mercado"),
+        html.Div([
+            html.H1("InterSect · Correlación de indicadores de mercado"),
+            html.A("Ver pronósticos ↗", id="open-forecast", href=FORECAST_PATH, target="_blank", className="btn"),
+        ], style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "16px"}),
         html.Div([html.Label("Fuente de datos"),
                   dcc.RadioItems(id="source", inline=True, options=[], value=None,
                                  inputStyle={"marginLeft": "12px", "marginRight": "4px"})],
@@ -64,7 +67,30 @@ def build_layout() -> html.Div:
                       dcc.Input(id="window", type="number", value=60, min=5, max=500, debounce=True)]),
         ], style={"display": "flex", "gap": "24px", "alignItems": "flex-end"}),
         dcc.Graph(id="rolling"),
-        html.H3("Pronóstico"),
+        html.P(id="status"),
+        dcc.Interval(id="tick", interval=SETTINGS.refresh_seconds * 1000),
+    ], style={"flex": "1", "minWidth": "0"})
+    sidebar = html.Div(id="indicator-panel", style={
+        "width": "280px", "flexShrink": "0", "position": "sticky", "top": "20px",
+        "alignSelf": "flex-start", "maxHeight": "95vh", "overflowY": "auto"})
+    return html.Div([sidebar, main], style=PAGE_STYLE)
+
+
+PAGE_STYLE = {"display": "flex", "gap": "24px", "maxWidth": "1600px", "margin": "20px auto",
+              "padding": "0 20px", "fontFamily": "Inter, -apple-system, Segoe UI, Arial, sans-serif",
+              "color": "var(--text)"}
+FORECAST_PATH = "/pronostico"
+
+
+# Forecast page (opened in a new window from the dashboard): all-symbol table, cone, model card, monitoring.
+def build_forecast_page() -> html.Div:
+    main = html.Div([
+        html.H1("InterSect · Pronósticos del modelo"),
+        html.P("Precio nominal pronosticado a 1–5 sesiones con intervalos de 80% y 95%. "
+               "Se actualiza cada minuto.", style={"color": "var(--muted)"}),
+        html.H3("Todas las emisoras"),
+        html.Div(id="fc-table"),
+        html.H3("Detalle por emisora"),
         html.Div([
             html.Div([html.Label("Emisora"), dcc.Dropdown(id="fc-symbol", clearable=False)],
                      style={"flex": "1", "minWidth": "180px"}),
@@ -77,13 +103,10 @@ def build_layout() -> html.Div:
         dcc.Graph(id="forecast"),
         dcc.Graph(id="monitoring"),
         dcc.Interval(id="fc-tick", interval=60_000),
-        html.P(id="status"),
-        dcc.Interval(id="tick", interval=SETTINGS.refresh_seconds * 1000),
     ], style={"flex": "1", "minWidth": "0"})
-    sidebar = html.Div(id="indicator-panel", style={
-        "width": "280px", "flexShrink": "0", "position": "sticky", "top": "20px",
-        "alignSelf": "flex-start", "maxHeight": "95vh", "overflowY": "auto"})
-    return html.Div([sidebar, main], style={
-        "display": "flex", "gap": "24px", "maxWidth": "1600px", "margin": "20px auto",
-        "padding": "0 20px", "fontFamily": "Inter, -apple-system, Segoe UI, Arial, sans-serif",
-        "color": "var(--text)"})
+    return html.Div([main], style=PAGE_STYLE)
+
+
+# Root: the URL decides which page is rendered (callbacks.render_page).
+def build_root() -> html.Div:
+    return html.Div([dcc.Location(id="url"), html.Div(id="page-content")])
