@@ -1,194 +1,221 @@
 # InterSect
 
-Dashboard (Dash) para explorar correlaciones entre indicadores de mercado en series de tiempo.
+InterSect es una plataforma para **explorar y pronosticar el precio de 11 acciones del Dow Jones**
+(IBM, JPM, JNJ, HD, KO, XOM, CAT, DIS, LIN, PLD y NEE).
 
-## Arquitectura
-- `db`: MySQL 8.4 (esquema + 11 tickers en `db/init/`).
-- `api`: FastAPI + APScheduler. Una fuente por proveedor (yfinance, Polygon, Finnhub, OpenBB), cada una con su
-  backfill (idempotente, upsert) y polling cada `POLL_INTERVAL_SECONDS` usando solo ese proveedor; Polygon respeta
-  el límite de 5 req/min del plan gratuito (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
-  `/correlation/matrix`, `/correlation/rolling`.
-- `modelo`: FastAPI + APScheduler. Servicio de inferencia que carga el modelo en producción (`modelos/PRODUCCION`,
-  generado con `make train`), pronostica el precio de las 11 emisoras a 1–5 sesiones con banda 80/95% y guarda cada
-  pronóstico en la tabla `forecasts` para monitorearlo. La API lo expone en `/forecast`, `/model` y `/monitoring`.
-- `app`: Dash; solo habla con la API. Un eje vertical por unidad (color-coded), ventana de años editable,
-  matriz de correlación de Pearson y correlación móvil. El botón **Ver pronósticos ↗** abre en una ventana nueva la
-  página http://localhost:8050/pronostico: tabla con las predicciones de las 11 emisoras, cono de precio por emisora,
-  tarjeta del modelo y monitoreo de cobertura.
+Descarga precios diarios de varios proveedores, los guarda en MySQL, los valida y limpia, y los analiza en dólares
+reales (descontando la inflación). Con eso entrena un modelo de series de tiempo y lo sirve en un dashboard web.
+Todo corre en contenedores Docker, y cada paso se repite con un solo comando.
 
-## Comandos
-Todos desde la raíz del proyecto (requiere Docker con Compose v2).
+El proyecto aplica el ciclo completo de MLOps:
+- obtención de datos;
+- validación y limpieza;
+- análisis exploratorio;
+- entrenamiento y evaluación;
+- despliegue;
+- monitoreo.
+
+> 📄 Artículo en Medium: *(enlace pendiente)*
+
+## Qué puedes hacer
+
+- **Explorar el mercado** (http://localhost:8050):
+  - comparar el precio de varias emisoras en el tiempo;
+  - ver la matriz de correlación y la correlación móvil entre pares;
+  - seguir cotizaciones recientes.
+- **Ver los pronósticos** (http://localhost:8050/pronostico, o el botón *Ver pronósticos ↗* del dashboard):
+  - precio esperado de cada emisora para las próximas 1 a 5 sesiones, con intervalos de confianza de 80% y 95%;
+  - métricas del modelo en producción;
+  - qué tan seguido el precio real cae dentro de los intervalos (monitoreo).
+- **Consultar la API REST** (http://localhost:8000/docs): series, correlaciones, pronósticos y métricas del modelo.
+
+## Cómo funciona
+
+```
+ Proveedores (yfinance, Polygon, Finnhub, OpenBB) · BEA (inflación)
+                │
+                ▼
+ ┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
+ │ api  (FastAPI)   │◄───►│ db   (MySQL)     │◄───►│ modelo (FastAPI) │
+ │ ingesta + REST   │     │ precios y        │     │ inferencia       │
+ └────────┬─────────┘     │ pronósticos      │     └────────▲─────────┘
+          │               └──────────────────┘              │
+          │  HTTP                                           │ lee modelos/PRODUCCION
+          ▼                                                 │ (generado con make train)
+ ┌──────────────────┐                                       │
+ │ app  (Dash)      │      la API reenvía /forecast, /model y /monitoring al servicio modelo
+ │ dashboard web    │
+ └──────────────────┘
+```
+
+| Servicio | Qué hace |
+|---|---|
+| `db` | MySQL 8.4. Guarda los precios diarios (una base por proveedor) y la bitácora de pronósticos. |
+| `api` | Descarga y actualiza periódicamente los precios, y expone los datos y correlaciones por REST. Es el único punto de entrada del dashboard. |
+| `modelo` | Carga el modelo en producción, recalcula los pronósticos cada 15 minutos y los guarda para monitorearlos. |
+| `app` | Dashboard en Dash/Plotly. |
+
+## Inicio rápido
+
+**Requisitos:** Docker con Compose v2, `make` y [uv](https://docs.astral.sh/uv/) (este último solo para validar,
+limpiar y analizar los datos fuera de Docker). Para el modelo también se necesita una clave gratuita de la API del
+BEA, que se usa para descargar la inflación: https://apps.bea.gov/api/signup/
+
+```bash
+make env          # crea .env a partir de .env.example; edita contraseñas y agrega BEA_API_KEY
+make data         # descarga precios e inflación → data/raw/
+make clean-data   # valida, limpia e imputa → data/interim/
+make train        # entrena, evalúa y publica el modelo → modelos/ (≈4 min)
+make run          # levanta todo: dashboard en :8050, API en :8000
+```
+
+Si solo quieres el dashboard de exploración, basta con `make env && make run`: la API descarga los precios sola al
+arrancar. La página de pronósticos avisará que falta ejecutar `make train`.
+
+## Ciclo de vida del modelo
+
+| Etapa | Qué se hace | Comando | Resultado |
+|---|---|---|---|
+| 1. Datos | Descarga del historial diario completo de cada emisora (desde 1962 para las más antiguas) y del índice de precios PCE del BEA para medir la inflación. Cada proveedor se guarda por separado. | `make data` | `data/raw/` |
+| 2. Validación | Revisión del esquema y de reglas de calidad (tipos, duplicados, rangos de precio, saltos extremos, huecos, coherencia entre proveedores). Los errores detienen el flujo; los avisos solo se reportan. | `make validate` | `data/validacion/reporte.json` |
+| 3. Limpieza | Alineación al calendario de la bolsa de Nueva York, eliminación de duplicados e imputación de huecos cortos, marcando cada valor imputado. | `make clean-data` | `data/interim/` |
+| 4. Análisis exploratorio | Inflación, rendimientos, estacionariedad, estacionalidad y correlaciones, en dólares reales. Sus conclusiones definen el diseño del modelo. | `make eda` | `EDA/*.ipynb` y `EDA/reportes/` |
+| 5. Entrenamiento | Validación walk-forward, selección del mejor modelo, prueba final con datos no vistos y publicación solo si pasa las compuertas de calidad. | `make train` | `modelos/<versión>/` |
+| 6. Despliegue | El servicio `modelo` carga la versión publicada y genera pronósticos a partir de los datos más recientes. | `make run` | `/pronostico`, `/forecast` |
+| 7. Monitoreo | Cada pronóstico se guarda y se compara con el precio que realmente ocurrió. | (automático) | `/monitoring` |
+
+## El modelo
+
+**Qué pronostica.** El precio de cierre de cada emisora a 1–5 sesiones, con intervalos de 80% y 95%.
+
+**Por qué con intervalos.** El análisis exploratorio mostró dos cosas:
+- **La dirección del precio es casi impredecible.** Ningún modelo le gana de forma consistente al *random walk*
+  ("el precio de mañana será igual al de hoy").
+- **El tamaño de los movimientos (la volatilidad) sí es predecible.**
+
+Un buen pronóstico, entonces, no es un número exacto sino un rango confiable. El modelo tiene dos partes:
+
+| Parte | Candidatos evaluados | Cómo se elige |
+|---|---|---|
+| **Centro**: rendimiento esperado | *Random walk*, media histórica, AR(1) y *gradient boosting* entrenado con las 11 emisoras | El que más reduce el error frente al *random walk* (Theil's U). Si ninguno lo mejora, se usa el *random walk*. |
+| **Ancho**: volatilidad esperada | Volatilidad móvil de 21 días, HAR-RV, GARCH(1,1) con distribución t y *gradient boosting* | El de menor error de volatilidad (QLIKE) |
+
+**Cómo se calcula el pronóstico.**
+- Se modela en **dólares reales** (sin inflación) y el precio se convierte de vuelta a dólares nominales con la
+  inflación esperada.
+- Los intervalos se **calibran** con los errores observados en la validación, de modo que el de 95% realmente
+  contenga al precio cerca del 95% de las veces.
+
+**Variables de entrada.**
+- rendimientos recientes;
+- volatilidad móvil;
+- volumen;
+- movimiento del mercado (el resto de las emisoras);
+- inflación;
+- calendario.
+
+**Evaluación.**
+- **Validación walk-forward:** se entrena con los datos hasta cierto año y se evalúa en el año siguiente, de 2010 a
+  2026, sin que ningún dato futuro se filtre al entrenamiento.
+- **Prueba final:** los últimos seis meses (desde junio de 2026) se reservan sin tocar hasta el final.
+
+**Resultados del modelo actual:**
+
+| Métrica | Validación 2010–2026 | Prueba final |
+|---|---|---|
+| Centro (media histórica): error relativo al *random walk* (Theil's U) | 0.9996 | 1.0000 |
+| Volatilidad (*gradient boosting*): mejora en QLIKE frente a la volatilidad móvil | −0.125 | −0.045 |
+| Cobertura de los intervalos de 95% / 80% | 95% / 80% | 94% / 77% |
+
+En resumen, el centro equivale en la práctica al *random walk*, como anticipaba el análisis, y el valor del modelo
+está en sus intervalos: la volatilidad se pronostica mejor que con el método ingenuo y las bandas cubren lo esperado.
+
+**Publicación de versiones.**
+- Cada entrenamiento genera una versión en `modelos/<fecha>-<commit>/` con:
+  - los modelos;
+  - las métricas;
+  - un `reporte.md` legible;
+  - los metadatos necesarios para reproducirla: hash de los datos, versiones de librerías, semilla y commit.
+- Solo se publica (`modelos/PRODUCCION`) si el intervalo de 95% cubre entre 90% y 100% en la prueba final y si la
+  volatilidad no es peor que la del método ingenuo.
+- El servicio toma la versión nueva sin reiniciarse.
+
+Ver el reporte del modelo publicado: `cat modelos/$(cat modelos/PRODUCCION)/reporte.md`
+
+## Estructura del repositorio
+
+```
+api/          Ingesta de datos y API REST (FastAPI)
+app/          Dashboard (Dash)
+modelo/       Entrenamiento y servicio de inferencia del modelo
+validacion/   Validación de datos (pandera)
+limpieza/     Limpieza e imputación
+EDA/          Notebooks del análisis exploratorio
+db/init/      Esquema inicial de MySQL
+docs/         CODEMAP.md: mapa detallado del código
+compose.yaml  Orquestación de los cuatro servicios
+Makefile      Comandos del proyecto (make help)
+```
+
+`data/` y `modelos/` no se versionan: se regeneran con `make data`, `make clean-data` y `make train`.
+
+## Comandos útiles
+
+`make help` lista todos los comandos. Los más usados:
 
 | Tarea | Comando |
 |---|---|
-| Configurar (una vez) | `cp .env.example .env` y editar contraseñas / `POLYGON_API_KEY` |
-| Construir imágenes | `docker compose build` (`--no-cache` para forzar) |
-| Correr (segundo plano) | `docker compose up -d --build` |
-| Correr (con logs en pantalla) | `docker compose up --build` |
-| Pausar (congela procesos) | `docker compose pause` |
-| Reanudar tras pausa | `docker compose unpause` |
-| Detener (conserva contenedores y datos) | `docker compose stop` |
-| Iniciar tras detener | `docker compose start` |
-| Parar por completo (elimina contenedores, conserva datos) | `docker compose down` |
-| Parar y **borrar la base de datos** (destructivo) | `docker compose down -v` |
-| Reiniciar un servicio | `docker compose restart app` (o `api`, `db`) |
-| Reconstruir un solo servicio | `docker compose up -d --build app` |
-| Ver estado | `docker compose ps` |
-| Ver logs | `docker compose logs -f` (o `logs -f api`) |
-| Salud / frescura de datos | `curl localhost:8000/health` · `curl localhost:8000/status` |
-| Consola MySQL | `docker compose exec db sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'` |
-| Shell en un servicio | `docker compose exec api sh` |
-| Validar compose/.env | `docker compose config` |
-
-Dashboard: http://localhost:8050 · API: http://localhost:8000/docs
-
-Variables útiles en `.env`: `REFRESH_SECONDS` (refresco del dashboard), `POLL_INTERVAL_SECONDS` (polling Polygon),
-`POLYGON_API_KEY`, `LOG_LEVEL`. Tras cambiarlas: `docker compose up -d`.
-
-## Datos para modelado (`make data`)
-Descarga las series diarias a las bases de cada fuente (`intersect`, `intersect_finnhub`, `intersect_openbb`) y
-exporta una copia en formato largo (`symbol, ts, value, volume, source`) a `data/raw/<fuente>_daily.csv`.
-Es independiente del dashboard: solo levanta `db` y un contenedor efímero de `api` que ejecuta
-`python -m api.fetch_data` (no arranca el servidor ni `app`). Es idempotente (upsert por `indicator_id, ts`).
-
-| Uso | Comando |
-|---|---|
-| Backfill incremental + CSV de todas las fuentes | `make data` |
+| Levantar / detener / eliminar contenedores (conserva datos) | `make run` · `make stop` · `make down` |
+| Ver estado y logs | `make ps` · `make logs` (o `make logs S=modelo`) |
+| Salud y frescura de los datos | `make health` · `make status` |
+| Modelo publicado, campeones y compuertas | `make model` |
+| Publicar un modelo aunque no pase las compuertas | `make train TRAIN_ARGS="--force"` |
 | Recargar todo el histórico de una fuente | `make data DATA_ARGS="--full --sources yfinance"` |
-| Desde una fecha, incluyendo últimas barras del proveedor realtime | `make data DATA_ARGS="--full --start 2020-01-01 --poll"` |
-| Solo BD, sin CSV | `make data DATA_ARGS="--no-export"` |
+| Consola MySQL | `make mysql` |
+| Tests y lint de todos los proyectos | `make test` · `make lint` |
+| Borrar contenedores **y la base de datos** | `make reset-db` |
 
-**Inflación (BEA).** Con `BEA_API_KEY` en `.env` (UserID gratuita en https://apps.bea.gov/api/signup/), `make data`
-también descarga el índice de precios **PCE** mensual (NIPA tabla 2.8.4, 2017=100): general (`DPCERG`) y subyacente sin
-alimentos ni energía (`DPCCRG`), desde un año antes de `BACKFILL_START`, a `data/raw/bea_pce_monthly.csv`
-(`ts, series_code, series, line, value, unit`). Sin clave se omite con un aviso; `DATA_ARGS="--sources bea"` descarga solo esta serie.
+## Configuración
 
-`data/` está en `.gitignore`: los datos se regeneran con `make data`.
+Todo se configura en `.env` (plantilla en `.env.example`). Variables principales:
 
-### Validación (`make validate`)
-`validacion/validar_datos.py` (pandas + pandera) revisa cada `data/raw/<fuente>_daily.csv` y escribe
-`data/validacion/reporte.json`. Termina con código 1 si hay **errores**; los **avisos** solo se reportan.
-
-| Nivel | Chequeos |
+| Variable | Para qué |
 |---|---|
-| Error (esquema pandera) | Columnas exactas y en orden; tipos (`symbol`/`source` texto, `ts` fecha, `value` float, `volume` entero nullable); sin nulos salvo `volume`; `(symbol, ts)` único; símbolos del catálogo; proveedor permitido por base; fechas entre 2018-01-01 y hoy, solo días hábiles; precio > 0, finito y ≤ 100,000; volumen ≥ 0; \|rendimiento diario\| ≤ 50%; huecos entre sesiones ≤ 7 días; todos los símbolos presentes. |
-| Aviso | \|rendimiento diario\| > 15%; huecos > 4 días; volumen nulo o 0; precio sin cambio ≥ 5 sesiones; fechas sin todos los símbolos; sesiones por año fuera de [240, 256]; datos con más de 5 días de antigüedad; diferencias > 1% en el precio de la misma fecha entre fuentes. |
+| `DB_*` | Credenciales y nombres de las bases MySQL. |
+| `BEA_API_KEY` | Inflación (índice de precios PCE). Necesaria para el análisis y el modelo. |
+| `POLYGON_API_KEY`, `FINNHUB_API_KEY`, `OPENBB_*` | Proveedores opcionales; sin clave se omiten. |
+| `POLL_INTERVAL_SECONDS`, `REFRESH_SECONDS` | Cada cuánto se actualizan los precios y el dashboard. |
+| `DEFAULT_SOURCE` | Proveedor que se muestra por defecto (`yfinance`). |
 
-### Limpieza e imputación (`make clean-data`)
-`limpieza/limpiar_datos.py` toma `data/raw/<fuente>_daily.csv` y escribe `data/interim/<fuente>_daily.csv`
-(más `limpieza_reporte.json`), y después valida el resultado con el mismo esquema de `validacion/`.
+Tras cambiar `.env`, ejecuta `make run` para aplicar los cambios.
 
-1. Normaliza texto y tipos; precios ≤ 0 o no finitos y volúmenes negativos pasan a faltantes.
-2. Descarta símbolos fuera del catálogo, duplicados `(symbol, ts)` y filas en días **sin sesión NYSE**
-   (fines de semana y feriados, según `pandas_market_calendars`).
-3. Reindexa cada símbolo a las sesiones NYSE: solo los **días de trading** ausentes cuentan como faltantes.
-4. Imputa precio y volumen con **promedio iterativo**: en un hueco entre `a` (último dato) y `b` (siguiente),
-   `x1 = (a + b)/2`, `x2 = (x1 + b)/2`, … Máximo 7 sesiones seguidas; los bordes (sin `a` o sin `b`) no se imputan.
-5. Agrega las banderas `imputado` (precio) y `volumen_imputado`.
-
-### Análisis exploratorio (`make eda`)
-Notebooks en `EDA/` (proyecto uv aparte; leen `data/interim/yfinance_daily.csv` y `data/raw/bea_pce_monthly.csv`,
-así que requieren `make data` con `BEA_API_KEY` y `make clean-data`). `make eda` los ejecuta y exporta HTML a `EDA/reportes/` (ignorado por git; los `.ipynb`
-se versionan con sus salidas). Para abrirlos en VS Code/Jupyter usar el kernel **InterSect EDA (uv)**.
-
-Los precios se analizan en **USD reales** (constantes del último mes con PCE publicado): `eda_utils.load_long`
-deflacta con el índice PCE de BEA (`data/raw/bea_pce_monthly.csv`, requiere `BEA_API_KEY`), interpolado a diario y
-extrapolado después del último dato publicado. Para repetir el análisis en nominales: `DOLLARS = "nominal"` en `EDA/eda_utils.py`.
-
-| Notebook | Contenido |
-|---|---|
-| `00_inflacion` | PCE e inflación anual, deflactor diario, crecimiento nominal vs. real, efecto en rendimientos. |
-| `01_perfil_datos` | Granularidad, tipos, nulos, cardinalidad, cobertura, proveedores, comparación entre fuentes. |
-| `02_precios_y_rendimientos` | Precios, crecimiento indexado, drawdowns, rendimientos log (colas, Q-Q), eventos extremos, volatilidad móvil, volumen. |
-| `03_estacionariedad_autocorrelacion` | ADF/KPSS, ACF/PACF, Ljung–Box, ARCH-LM. |
-| `04_estacionalidad` | Día de la semana, mes, cambio de mes (Kruskal–Wallis, Mann–Whitney), STL. |
-| `05_correlaciones` | Correlación de rendimientos, PCA, correlación móvil, adelanto/rezago, Granger. |
-| `06_conclusiones` | Hallazgos y decisiones para el modelado. |
-
-### Modelado (`make train`)
-Pronóstico del **precio a 1–5 sesiones con banda de incertidumbre** (`modelo/`, proyecto uv que se ejecuta en contenedor).
-Requiere `make data` (con `BEA_API_KEY`) y `make clean-data`.
-
-Por qué una banda: el EDA mostró que el rendimiento casi no tiene memoria (ningún modelo le gana de forma consistente al
-*random walk*), pero la volatilidad sí es predecible. Por eso el modelo tiene dos partes, ambas en rendimiento log real:
-
-| Parte | Candidatos | Elección |
-|---|---|---|
-| Centro μ_h (rendimiento esperado) | Random walk, media histórica, AR(1) directo, boosting global (`HistGradientBoostingRegressor`, 11 emisoras) | Menor Theil's U vs random walk; si ninguno baja de 1, se usa el random walk |
-| Ancho σ_h (volatilidad) | Vol. móvil 21 d (ingenua), HAR-RV, GARCH(1,1)-t por emisora, boosting sobre log de varianza realizada | Menor QLIKE |
-
-Los intervalos son μ + σ·q, con cuantiles q calibrados empíricamente; el precio nominal se reconstruye con la inflación
-PCE esperada. Variables: rezagos de rendimiento, volatilidades móviles, volumen, factor de mercado, inflación a/a y calendario.
-
-| Paso | Detalle |
-|---|---|
-| Validación | Walk-forward con ventana expansiva y reentrenamiento anual (un fold por año desde 2010), purgado para que ningún objetivo cruce el corte. |
-| Holdout | Últimos meses (desde `INICIO_HOLDOUT`, 2026-06-01), sin usar hasta el final. |
-| Métricas | MAE, RMSE, Theil's U, precisión direccional (centro); QLIKE (volatilidad); cobertura y ancho de los intervalos. |
-| Compuertas | Cobertura del 95% en holdout dentro de ±5 pp y volatilidad del campeón no peor que la ingenua. Si fallan, se guarda sin promover. |
-| Artefacto | `modelos/<AAAAMMDD-HHMMSS>-<git sha>/`: modelos, calibración, métricas, `metadata.json` (hash de datos, versiones de librerías, semilla), `holdout.csv` y `reporte.md`. `modelos/PRODUCCION` apunta a la versión servida. |
-| Servicio | Cada 15 min recarga `PRODUCCION` si cambió, lee las últimas sesiones de MySQL, pronostica y guarda en `forecasts`. |
-| Monitoreo | `/monitoring`: cobertura móvil de los intervalos y error vs random walk, en el holdout y en vivo (pronósticos guardados contra el precio realizado). |
-
-| Uso | Comando |
-|---|---|
-| Entrenar, evaluar y promover (≈4 min) | `make train` |
-| Promover aunque fallen las compuertas | `make train TRAIN_ARGS="--force"` |
-| Ver el reporte del último modelo | `cat modelos/$(cat modelos/PRODUCCION)/reporte.md` |
-| Servir (el servicio toma el modelo nuevo sin reiniciar) | `make run` |
-| Versión en producción, campeones y compuertas | `make model` |
-| Pronóstico y monitoreo por API | `curl "localhost:8000/forecast?symbol=IBM"` · `curl "localhost:8000/monitoring?symbol=IBM&h=1"` |
-| Entrenar sin Docker | `cd modelo && uv run python -m modelo.entrenar` |
-
-Flujo completo desde cero: `make env` → `make data` → `make clean-data` → `make train` → `make run`.
+**Sobre los proveedores.** Cada proveedor tiene su propia base de datos y sus datos no se mezclan; el dashboard
+permite elegir cuál ver. El modelo se entrena con **yfinance**, que tiene el historial más largo y completo. En el plan
+gratuito, Polygon cubre unos 2 años y Finnhub solo la cotización del día.
 
 ## Desarrollo
-Cada servicio (`api/`, `app/`, `modelo/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; dentro de su carpeta:
 
-| Tarea | Comando |
-|---|---|
-| Instalar dependencias | `uv sync` |
-| Tests | `uv run pytest` |
-| Lint (y autofix) | `uv run ruff check .` (`--fix`) |
-| Dashboard sin Docker | `cd app && API_URL=http://localhost:8000 uv run python -m app.main` |
-| API sin Docker | `cd api && uv run uvicorn api.main:app --reload --port 8000` (requiere MySQL accesible, p. ej. `docker compose up -d db`) |
+Cada carpeta (`api/`, `app/`, `modelo/`, `validacion/`, `limpieza/`, `EDA/`) es un proyecto `uv` independiente:
 
-## Fuentes de datos
-La API mantiene un registro de fuentes (`api/src/api/sources/registry.py`); cada una tiene su propia base MySQL
-(`intersect` para yfinance, `intersect_polygon`, `intersect_finnhub`, `intersect_openbb`) y su propio backfill/polling.
-**Las fuentes no se mezclan**: cada base y cada `data/raw/<fuente>_daily.csv` contiene solo datos de su proveedor,
-aunque eso deje años sin cubrir (Polygon gratuito: ~2 años; Finnhub gratuito: solo cotización actual, sin velas
-históricas). `make data` borra de cada base las filas de otros proveedores. Volúmenes MySQL creados antes de
-`intersect_polygon`: correr `make fix-db-grants` una vez. Todos los endpoints
-aceptan `?source=<nombre>` (por defecto `DEFAULT_SOURCE`); `GET /sources` lista las disponibles. El dashboard
-permite elegir una sola fuente y consulta la base correspondiente.
-
-OpenBB: `OPENBB_PROVIDER` (default `yfinance`, sin clave) y `OPENBB_API_KEY` para otros providers (p. ej. `fmp`).
-Con `yfinance` los datos de fondo coinciden con la otra fuente; para independencia real usa otro provider.
-
-Finnhub (`finnhub-python`): fuente `finnhub` con base `intersect_finnhub`; backfill con yfinance y polling de `quote()` cada
-`POLL_INTERVAL_SECONDS` (actualiza la barra del día). Requiere `FINNHUB_API_KEY` (plan gratis: 60 req/min,
-`FINNHUB_REQUESTS_PER_MINUTE`); sin clave no hay polling.
-
-Agregar una fuente: crear un `DataProvider` en `api/providers/`, añadir un `SourceSpec` en `build_specs` y una base
-de datos (`ensure_schema` crea tablas y catálogo al arrancar, pero la base debe existir y tener permisos para el usuario).
-
-### Solución de problemas: `Access denied for user 'intersect'@'%' to database 'intersect_finnhub'`
-Síntoma: la `api` se reinicia en bucle con `(1044, "Access denied for user 'intersect'@'%' to database 'intersect_finnhub'")`
-y `docker compose up` termina con `dependency failed to start: container intersect-api-1 is unhealthy`.
-
-Causa: el volumen MySQL (`db_data`) se creó antes de las multi-fuente. Los scripts de `db/init/` solo corren en volúmenes
-nuevos, así que las bases `intersect_openbb` / `intersect_finnhub` y sus permisos nunca se crearon.
-
-Solución conservando los datos (ejecutar como comandos **separados**, uno por línea):
+```bash
+cd modelo
+uv sync                  # dependencias
+uv run pytest            # tests
+uv run ruff check .      # lint
 ```
-docker compose up -d db
-docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < db/init/000_databases_existing_volume.sql
-docker compose up --build
-```
-Si cambiaste `DB_USER` o `DB_NAME_*` en `.env`, ajusta los nombres en el `.sql` antes de ejecutarlo. Para verificar:
-`docker compose exec db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW GRANTS FOR \"intersect\"@\"%\""'`.
 
-Alternativa (**borra todos los datos**): `docker compose down -v && docker compose up --build`.
+Para correr servicios sin Docker: `make dev-api` (levanta solo MySQL en Docker) y `make dev-app`.
+Para abrir los notebooks en VS Code o Jupyter, usa el kernel **InterSect EDA (uv)** que crea `make eda`.
 
-Agregar un indicador: insertar fila en `indicators` (symbol, name, unit, kind). Nuevas unidades: `app/src/app/axes.py`.
+`docs/CODEMAP.md` describe cada archivo, endpoint y flujo de datos en detalle.
+
+## Solución de problemas
+
+**La `api` se reinicia con `Access denied for user 'intersect'@'%' to database '...'`.**
+- **Causa:** la base de datos se creó con una versión anterior del proyecto, así que le faltan bases y permisos.
+- **Solución, conservando los datos:** `make fix-db-grants` y luego `make run`.
+- **Alternativa, empezando de cero (borra los datos):** `make reset-db` y luego `make run`.
+
+**La página de pronósticos dice "No hay modelo en producción".**
+- Ejecuta `make train`. Requiere haber corrido antes `make data` con `BEA_API_KEY` y `make clean-data`.
+- El servicio toma el modelo nuevo en los siguientes minutos, sin reiniciarse.
