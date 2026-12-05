@@ -16,6 +16,7 @@ from loguru import logger
 from api.config import Settings, get_settings
 from api.db import get_engine
 from api.logging_setup import setup_logging
+from api.providers.base import HistoryUnavailable
 from api.providers.bea_provider import BeaClient
 from api.services.ingestion import IngestionService
 from api.sources.base import SourceSpec
@@ -30,9 +31,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Download daily series into the per-source databases.")
     p.add_argument("--sources", default="",
                    help="Comma-separated sources (default: all registered + bea)")
-    p.add_argument("--full", action="store_true", help="Re-download the whole range (upsert, no delete)")
+    p.add_argument("--full", action="store_true",
+                   help="Re-download the source's whole history from its own provider (upsert)")
     p.add_argument("--start", type=date.fromisoformat, default=None,
-                   help="Start date for --full (default: BACKFILL_START)")
+                   help="Start date for --full (default: all available history)")
     p.add_argument("--poll", action="store_true", help="Also pull the latest bars from the realtime provider")
     p.add_argument("--no-export", dest="export", action="store_false", help="Skip CSV export")
     p.add_argument("--out", type=Path, default=Path("data/raw"), help="CSV output directory")
@@ -67,12 +69,20 @@ def pull_source(spec: SourceSpec, registry: SourceRegistry, settings: Settings,
                 args: argparse.Namespace) -> dict:
     ensure_schema(get_engine(spec.database))
     repo = registry.repository(spec.name)
-    service = IngestionService(repo, spec.backfill, spec.realtime, settings.backfill_start,
+    allowed = {p.name for p in (spec.backfill, spec.realtime) if p is not None}
+    if purged := repo.delete_foreign(allowed):
+        logger.warning("Source {}: deleted {} rows from other providers (only {} allowed)",
+                       spec.name, purged, ", ".join(sorted(allowed)))
+    # start=None → each provider's maximum history (yfinance period="max", Polygon/Finnhub from epoch).
+    service = IngestionService(repo, spec.backfill, spec.realtime, None,
                                settings.polygon_lookback_days, spec.name)
     if args.full:
         symbols = [i["symbol"] for i in repo.list_indicators()]
-        start = args.start or settings.backfill_start
-        bars = spec.backfill.fetch_daily(symbols, start, date.today())
+        try:
+            bars = spec.backfill.fetch_history(symbols, args.start, date.today())
+        except HistoryUnavailable as exc:
+            logger.warning("Source {}: {}; no history for this source", spec.name, exc)
+            bars = []
         logger.info("Full reload {} ({}): {} rows", spec.name, spec.backfill.name, repo.upsert_bars(bars))
     else:
         service.run_backfill()
@@ -92,11 +102,10 @@ def pull_source(spec: SourceSpec, registry: SourceRegistry, settings: Settings,
             "first": df["ts"].min() if len(df) else None, "last": df["ts"].max() if len(df) else None}
 
 
-# Downloads the monthly PCE price indexes from BEA to <out>/bea_pce_monthly.csv; returns rows written.
+# Downloads the monthly PCE price indexes from BEA (Year=ALL) to <out>/bea_pce_monthly.csv; returns rows.
 def pull_inflation(settings: Settings, out: Path, client: BeaClient | None = None) -> int:
     client = client or BeaClient(settings.bea_api_key)
-    # One extra year before BACKFILL_START so year-over-year inflation is available from the start.
-    df = client.pce_price_index(settings.backfill_start.year - 1)
+    df = client.pce_price_index()  # all years, so it covers the full price history
     out.mkdir(parents=True, exist_ok=True)
     path = out / "bea_pce_monthly.csv"
     df.to_csv(path, index=False)

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     finnhub_api_key: str = ""
     finnhub_requests_per_minute: int = 60
     db_name_finnhub: str = "intersect_finnhub"
+    db_name_polygon: str = "intersect_polygon"
     poll_interval_seconds: int = 300
     polygon_lookback_days: int = 5
 
@@ -27,6 +28,7 @@ class Settings(BaseSettings):
     openbb_api_key: str = ""
     bea_api_key: str = ""  # inflación (PCE) desde apps.bea.gov; vacío = se omite
     default_source: str = "yfinance"
+    model_url: str = "http://localhost:8001"  # servicio de modelo (en compose: http://modelo:8001)
 
     backfill_start: date = date(2018, 1, 1)
     log_level: str = "INFO"

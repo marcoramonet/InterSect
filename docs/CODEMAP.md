@@ -7,13 +7,14 @@ describe **qué hay en cada archivo y cómo se conectan las piezas**.
 
 ## 1. Resumen
 
-InterSect es un prototipo de visualización de datos (ver `Especificaciones.txt`) compuesto por tres contenedores:
+InterSect es un prototipo de visualización de datos (ver `Especificaciones.txt`) compuesto por cuatro contenedores:
 
 | Servicio | Tecnología | Puerto | Rol |
 |---|---|---|---|
 | `db` | MySQL 8.4 | 3306 (interno) | Almacena indicadores y observaciones diarias; una base de datos por fuente. |
-| `api` | FastAPI + APScheduler + SQLAlchemy | 8000 | Ingesta (backfill histórico + polling periódico) desde proveedores externos y expone REST. |
-| `app` | Dash + Plotly | 8050 | Dashboard interactivo; **solo habla con la API**, nunca con MySQL. |
+| `api` | FastAPI + APScheduler + SQLAlchemy | 8000 | Ingesta (backfill histórico + polling periódico) desde proveedores externos y expone REST (incluye proxy al modelo). |
+| `modelo` | FastAPI + APScheduler + scikit-learn + arch | 8001 (interno) | Servicio de inferencia: carga `modelos/PRODUCCION`, pronostica y guarda en `forecasts`. |
+| `app` | Dash + Plotly | 8050 | Dashboard interactivo; **solo habla con la API**, nunca con MySQL ni con `modelo`. |
 
 Caso de uso: explorar correlaciones (Pearson, matriz y móvil) entre 11 acciones del Dow Jones desde 2018,
 con una franja de cotizaciones "en vivo", un "microscopio" de muestras por poll y ejes múltiples por unidad.
@@ -43,8 +44,12 @@ con una franja de cotizaciones "en vivo", un "microscopio" de muestras por poll 
 Red: intersect-net   ·   Volumen: db_data (/var/lib/mysql)   ·   Init SQL: ./db/init → /docker-entrypoint-initdb.d
 ```
 
-Definido en `compose.yaml`. `api` recibe `.env` completo (`env_file`) más `DB_HOST=db`; `app` solo recibe
-`API_URL=http://api:8000`, `REFRESH_SECONDS` y `LOG_LEVEL`.
+Definido en `compose.yaml`. `api` recibe `.env` completo (`env_file`) más `DB_HOST=db` y `MODEL_URL=http://modelo:8001`;
+`app` solo recibe `API_URL=http://api:8000`, `REFRESH_SECONDS` y `LOG_LEVEL`.
+
+Servicio `modelo` (sin puerto público): `.env` + `DB_HOST=db`; monta `./data` (solo lectura, para el PCE) y `./modelos`
+(artefactos). Lee las últimas sesiones de la BD `intersect` (yfinance) y escribe la tabla `forecasts` en esa misma base.
+`api` lo consulta en `/forecast`, `/model` y `/monitoring`; el healthcheck de `api` no depende de él.
 
 ---
 
@@ -101,10 +106,12 @@ InterSect/
 │   │   └── routers/
 │   │       ├── deps.py              get_repo (?source=), parse_symbols.
 │   │       ├── health.py            /health /status /quotes /sources /ticks.
-│   │       └── series.py            /indicators /series /correlation/matrix /correlation/rolling.
+│   │       ├── series.py            /indicators /series /correlation/matrix /correlation/rolling.
+│   │       └── forecast.py          Proxy a MODEL_URL: /forecast /model /monitoring (503 si el modelo no responde).
 │   └── tests/
 │       ├── test_core.py         correlación, rolling, RateLimiter, frame_to_bars (yfinance).
-│       └── test_sources.py      registry, enrutado a BD por fuente, frame_to_bars (openbb), quote→Bar (finnhub).
+│       ├── test_sources.py      registry, enrutado a BD por fuente, frame_to_bars (openbb), quote→Bar (finnhub).
+│       └── test_forecast_proxy.py  Reenvío de parámetros y propagación de errores del servicio de modelo.
 │
 ├── validacion/                  Validación de datos (proyecto uv aparte: pandas, pandera, loguru).
 │   ├── validar_datos.py         `make validate`: esquema pandera (errores) + avisos + comparación entre fuentes → data/validacion/reporte.json.
@@ -113,9 +120,24 @@ InterSect/
 │   ├── limpiar_datos.py         `make clean-data`: data/raw → data/interim; calendario NYSE + promedio iterativo.
 │   └── tests/test_limpiar_datos.py  Fórmula de imputación, bordes, feriados, flujo completo.
 ├── EDA/                         Análisis exploratorio (proyecto uv: pandas, scipy, statsmodels, matplotlib, jupyter).
-│   ├── eda_utils.py             Carga de data/interim, rendimientos log, estilo y gráficas reutilizables.
-│   ├── 01…06_*.ipynb            Perfil, rendimientos, estacionariedad, estacionalidad, correlaciones, conclusiones.
+│   ├── eda_utils.py             Carga de data/interim en USD reales (deflactor PCE diario), rendimientos log, estilo y gráficas.
+│   ├── 00…06_*.ipynb            Inflación, perfil, rendimientos, estacionariedad, estacionalidad, correlaciones, conclusiones.
 │   └── reportes/                HTML generado por `make eda` (ignorado por git).
+├── modelo/                      Entrenamiento + servicio de inferencia (paquete `modelo`, uv; ver §5bis).
+│   ├── Dockerfile               python:3.12-slim + uv; CMD uvicorn modelo.servicio:app :8001. También corre `make train`.
+│   ├── src/modelo/
+│   │   ├── config.py            Settings: DB_*, DATA_DIR, MODELOS_DIR, HORIZONTES=5, INICIO_VALIDACION=2010, INICIO_HOLDOUT, GARCH_ANIOS…
+│   │   ├── datos.py             PCE mensual → diario (interpolado/extrapolado), deflactar, carga CSV (train) y MySQL (servicio).
+│   │   ├── features.py          construir (features con info ≤ t), agregar_objetivos (y_h, rv_h), matriz (symbol categórico estable).
+│   │   ├── modelos.py           Centro: RW, Media, AR1, Boosting. Volatilidad: Vol21, HAR, GARCH(1,1)-t, BoostingVol.
+│   │   ├── validacion.py        folds anuales, purgar, evaluar_fold, metricas, campeones, calibrar, cobertura, por_emisora.
+│   │   ├── registro.py          Artefacto; guardar/cargar modelos/<version>/; promover → modelos/PRODUCCION.
+│   │   ├── entrenar.py          CLI `make train`: walk-forward → campeones → holdout → compuertas → ajuste final → registro.
+│   │   ├── pronostico.py        pronosticar: μ, σ, cuantiles calibrados → precios nominales a h = 1..5 sesiones NYSE.
+│   │   ├── bd.py                Tabla `forecasts` (DDL, upsert) y monitoreo (holdout y en vivo).
+│   │   └── servicio.py          FastAPI + APScheduler: ciclo de inferencia; /health /model /forecast /monitoring.
+│   └── tests/                   Sin fuga, alineación de objetivos, purga, GARCH fijo, calibración, registro, NYSE, monitoreo.
+├── modelos/                     Artefactos de `make train` (ignorado por git) + puntero PRODUCCION.
 │
 └── app/                         Dashboard Dash (paquete `app`, gestionado con uv).
     ├── Dockerfile               python:3.12-slim + uv sync; CMD gunicorn app.main:server (2 workers).
@@ -126,15 +148,18 @@ InterSect/
     │   ├── config.py            SETTINGS (API_URL, REFRESH_SECONDS, LOG_LEVEL, first_year=2018).
     │   ├── logging_setup.py     Igual que en api (loguru + InterceptHandler).
     │   ├── api_client.py        Funciones fetch_* → endpoints de la API (único camino a datos).
-    │   ├── layout.py            Esqueleto estático de la página (ids de componentes).
-    │   ├── callbacks.py         Toda la lógica reactiva (12 callbacks).
+    │   ├── layout.py            build_root (dcc.Location + page-content), build_layout (dashboard, /) y
+    │   │                        build_forecast_page (/pronostico, abierta en ventana nueva desde el botón open-forecast).
+    │   ├── callbacks.py         Toda la lógica reactiva: render_page (enrutado por URL) + callbacks de cada página.
     │   ├── figures.py           Constructores de figuras Plotly.
     │   ├── axes.py              Estilos por unidad y asignación de ejes Y múltiples.
     │   ├── indicator_info.py    Industria/descripción estática por ticker (panel lateral).
     │   └── assets/style.css     Tema oscuro; clases .btn .card .tag .quote .micro-* y overrides de Dash.
     └── tests/
         ├── test_axes.py         assign_axes, build_axis_layout, year_window, timeline 2 unidades, apply_relayout.
-        └── test_indicator_info.py  Todos los símbolos semilla tienen info; fallback.
+        ├── test_indicator_info.py  Todos los símbolos semilla tienen info; fallback.
+        ├── test_forecast_figures.py  Cono de pronóstico, figura de monitoreo y tarjeta del modelo.
+        └── test_pages.py        Enrutado, dashboard sin cambios + enlace, callbacks por página, tabla de pronósticos.
 ```
 
 ---
@@ -147,7 +172,7 @@ InterSect/
 |---|---|---|
 | `main.py` | `lifespan(app)` | Al arrancar: `setup_logging` → `start_scheduler(settings)`. Al apagar: `scheduler.shutdown(wait=False)`. |
 | `main.py` | `app` | `FastAPI(title="InterSect API")` con routers `health` y `series`. |
-| `config.py` | `Settings` | Campos: `db_host/port/name/user/password`, `db_name_openbb`, `db_name_finnhub`, `polygon_api_key`, `polygon_requests_per_minute` (5), `finnhub_api_key`, `finnhub_requests_per_minute` (60), `poll_interval_seconds` (300), `polygon_lookback_days` (5), `openbb_provider` (yfinance), `openbb_api_key`, `default_source` (yfinance), `backfill_start` (2018-01-01), `log_level`. |
+| `config.py` | `Settings` | Campos: `db_host/port/name/user/password`, `db_name_openbb`, `db_name_finnhub`, `db_name_polygon`, `polygon_api_key`, `polygon_requests_per_minute` (5), `finnhub_api_key`, `finnhub_requests_per_minute` (60), `poll_interval_seconds` (300), `polygon_lookback_days` (5), `openbb_provider` (yfinance), `openbb_api_key`, `default_source` (yfinance), `backfill_start` (2018-01-01), `log_level`. |
 | `config.py` | `Settings.url_for(database)` / `database_url` | URL `mysql+pymysql://user:pass@host:port/db`. |
 | `config.py` | `get_settings()` | Singleton con `lru_cache`. |
 | `db.py` | `get_engine(database=None)` | Un `Engine` por nombre de BD (`lru_cache`), `pool_pre_ping`, `pool_recycle=1800`. |
@@ -188,7 +213,7 @@ Contrato común: `DataProvider.fetch_daily(symbols, start, end) -> list[Bar]`, c
 | Símbolo | Descripción |
 |---|---|
 | `SourceSpec(name, label, database, backfill, realtime=None)` | Dataclass inmutable: una fuente = una BD + provider histórico + provider de polling opcional. |
-| `build_specs(settings)` | Construye el catálogo (tabla abajo). Polygon/Finnhub se omiten (`None`) si no hay clave. |
+| `build_specs(settings)` | Construye el catálogo (tabla abajo). Un solo proveedor por fuente (nunca se mezclan); Polygon/Finnhub no se registran si no hay clave. |
 | `SourceRegistry(specs, default)` | `get(name)`, `all()`, `repository(name)` → `Repository(get_engine(spec.database))`. |
 | `get_registry()` | Singleton cacheado desde `Settings`. |
 | `schema.ensure_schema(engine)` | Ejecuta `DDL` (indicators, observations) e `INSERT IGNORE` de `SEED` (11 tickers) — idempotente, se corre por cada BD al arrancar. |
@@ -197,8 +222,9 @@ Contrato común: `DataProvider.fetch_daily(symbols, start, end) -> list[Bar]`, c
 
 | name | label | Base de datos | Backfill | Realtime (poll) | Requiere |
 |---|---|---|---|---|---|
-| `yfinance` | Yahoo Finance (+ Polygon) | `DB_NAME` (`intersect`) | `YFinanceProvider` | `PolygonProvider` o `None` | `POLYGON_API_KEY` para polling |
-| `finnhub` | Finnhub (+ yfinance) | `DB_NAME_FINNHUB` | `YFinanceProvider` | `FinnhubProvider` o `None` | `FINNHUB_API_KEY` para polling |
+| `yfinance` | Yahoo Finance | `DB_NAME` (`intersect`) | `YFinanceProvider` (`period="max"`) | `YFinanceProvider` | — |
+| `polygon` | Polygon | `DB_NAME_POLYGON` (`intersect_polygon`) | `PolygonProvider` (Aggregates, ~2 años en plan gratuito) | `PolygonProvider` (grouped daily) | `POLYGON_API_KEY` |
+| `finnhub` | Finnhub | `DB_NAME_FINNHUB` | `FinnhubProvider` (`/stock/candle`; 403 en plan gratuito → sin historia) | `FinnhubProvider` (quote) | `FINNHUB_API_KEY` |
 | `openbb` | OpenBB (`<provider>`) | `DB_NAME_OPENBB` | `OpenBBProvider` | `OpenBBProvider` | clave según provider |
 
 ### 4.6 Servicios — `services/`
@@ -232,6 +258,9 @@ Dependencias (`deps.py`): `get_repo(source)` resuelve `?source=` (422 si descono
 | `GET /series` | `series.py` | `symbols`, `start?`, `end?`, `source?` | `list[Series]` | `repo.wide_series` → una serie por símbolo (sin NaN). |
 | `GET /correlation/matrix` | `series.py` | `symbols`, `start?`, `end?`, `mode=returns\|prices`, `source?` | `MatrixOut` | `correlation.correlation_matrix`; NaN → `null`. |
 | `GET /correlation/rolling` | `series.py` | `a`, `b`, `window=60 (5–500)`, `start?`, `end?`, `mode`, `source?` | `RollingOut` | `correlation.rolling_correlation`. |
+| `GET /forecast` | `forecast.py` | `symbol` | `{symbol, version, ts_origen, precio_base, puntos[h, ts_objetivo, mu, sigma, centro, lo80, hi80, lo95, hi95], historia}` | Proxy a `modelo`. |
+| `GET /model` | `forecast.py` | — | `{version, metadata, metricas}` | Proxy; 503 "ejecuta make train" sin modelo en producción. |
+| `GET /monitoring` | `forecast.py` | `symbol?`, `h=1` | `{offline (holdout), online (forecasts vs realizado)}` | Proxy; cobertura móvil (20) y MAE vs RW. |
 
 Docs interactivas: `http://localhost:8000/docs`.
 
@@ -321,6 +350,24 @@ Helpers: `fmt_poll(iso)` ("HH:MM:SS (hace Ns)"), `year_window(y0, y1)` → `("YY
 
 ---
 
+## 5bis. Modelo (`modelo/`)
+
+**Objetivo:** precio a h = 1..5 sesiones con banda 80/95%. Se modela el rendimiento log **real** (deflactado con PCE):
+centro μ_h (rendimiento esperado) + ancho σ_h (volatilidad); intervalos μ + σ·q con cuantiles q **calibrados**
+empíricamente en el walk-forward; precio nominal = P_t · exp(μ + σq + h·π), con π la inflación esperada por sesión.
+
+**Entrenamiento (`make train`):** walk-forward con ventana expansiva y reentrenamiento anual (folds 2010…, purgados para
+que ningún objetivo cruce el corte) → campeón de centro por Theil's U vs RW (RW si nadie baja de 1) y de volatilidad
+por QLIKE vs Vol21 → holdout final (desde `INICIO_HOLDOUT`) → compuertas (cobertura 95% ± 5 pp; volatilidad ≤ Vol21) →
+ajuste final con todo el panel → `modelos/<AAAAMMDD-HHMMSS>-<git sha>/` (`modelos.joblib`, `calibracion.json`,
+`metricas.json`, `metadata.json` con hash de datos y versiones, `holdout.csv`, `reporte.md`) → `PRODUCCION` si pasa
+(o `TRAIN_ARGS=--force`).
+
+**Servicio:** cada `FORECAST_INTERVAL_SECONDS` (900): recarga si cambió `PRODUCCION`, lee ~6 años de MySQL, construye
+features con el mismo código del entrenamiento, pronostica y hace upsert en `forecasts`.
+
+---
+
 ## 6. Base de datos
 
 Tres bases en la misma instancia MySQL, con el **mismo esquema** (creado por `001_schema.sql` en la principal y por
@@ -338,6 +385,10 @@ kind      VARCHAR(32)                   source        VARCHAR(16) (yfinance|poly
 
 Semilla (11 tickers, `unit='USD'`, `kind='stock'`): IBM, JPM, JNJ, HD, KO, XOM, CAT, DIS, LIN, PLD, NEE.
 
+Tabla `forecasts` (solo en `intersect`, creada por el servicio `modelo`): PK `(symbol, ts_origen, h, version)`;
+`ts_objetivo`, `precio_base`, `mu`, `sigma` (rendimiento log real), `centro`, `lo80`, `hi80`, `lo95`, `hi95` (precio nominal),
+`creado`. Es la bitácora para el monitoreo en vivo.
+
 Scripts `db/init/` (solo en volumen nuevo, orden alfabético): `000_databases.sh` crea las BDs secundarias y
 permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes previos a multi-fuente:
 `make fix-db-grants` ejecuta `000_databases_existing_volume.sql`.
@@ -348,15 +399,18 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 
 **(a) Arranque de `api`**
 `main.lifespan` → `start_scheduler` → `build_ingestions`: por cada fuente `ensure_schema(BD)` y job `backfill-<src>`
-→ `IngestionService.run_backfill` → `YFinanceProvider/OpenBBProvider.fetch_daily(2018→hoy)` → `Repository.upsert_bars`.
+→ `IngestionService.run_backfill` → `<provider>.fetch_history` (sin datos: todo el historial) / `fetch_daily` (rezagados) → `Repository.upsert_bars`.
 
 **(b) Polling** (cada `POLL_INTERVAL_SECONDS`)
-`poll_recent` → provider realtime (`Polygon` / `Finnhub` / `OpenBB`) → `upsert_bars` (actualiza barras recientes)
+`poll_recent` → provider de la misma fuente (`yfinance` / `Polygon` / `Finnhub` / `OpenBB`) → `upsert_bars` (actualiza barras recientes)
 → `pollstate.record_tick` (muestra en memoria por símbolo) → `pollstate.mark_polled`.
 
 **(c) Dashboard** (cada `REFRESH_SECONDS`)
 `dcc.Interval#tick` → callbacks → `api_client.fetch_*` → `GET /series | /correlation/* | /quotes | /ticks | /status?source=`
 → `Repository` / `pollstate` → JSON → `figures.*` → `dcc.Graph`.
+
+**(d) Modelo** — `make data → make clean-data → make train` (offline) → `modelos/PRODUCCION`; en línea, `modelo.servicio.ciclo`
+→ `forecasts`; la página `/pronostico` (`dcc.Interval#fc-tick`, 60 s) → `GET /forecast | /model | /monitoring` (api) → `modelo`.
 
 ---
 
@@ -375,6 +429,8 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 | `REFRESH_SECONDS` | `app` | Intervalo del `dcc.Interval`. |
 | `LOG_LEVEL` | `api`, `app` | Nivel loguru. |
 | `API_URL` | `app` (compose: `http://api:8000`) | Base URL del cliente. |
+| `MODEL_URL` | `api` (compose: `http://modelo:8001`) | Servicio de modelo para el proxy. |
+| `HORIZONTES`, `INICIO_VALIDACION`, `INICIO_HOLDOUT`, `GARCH_ANIOS`, `SEMILLA`, `FORECAST_INTERVAL_SECONDS` | `modelo` | Opcionales; ver `modelo/src/modelo/config.py`. |
 
 ---
 
@@ -389,7 +445,8 @@ permisos; `001_schema.sql` tablas + semilla en `MYSQL_DATABASE`. Para volúmenes
 - `api/tests/test_bea.py`: periodos BEA, filtrado de series, errores del API, construcción de la URL (sin red).
 - `validacion/tests/test_validar_datos.py`: tipos, rangos nominales, duplicados/nulos, congruencia temporal, avisos y comparación entre fuentes.
 - `limpieza/tests/test_limpiar_datos.py`: promedio iterativo, bordes/huecos largos, calendario NYSE, flujo completo.
-- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `clean-data` (limpieza + validación de `data/interim`), `eda` (ejecuta notebooks + HTML), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
+- `modelo/tests/`: deflactación ida y vuelta, features sin fuga, objetivos alineados, purga, folds, forma de cada modelo, GARCH con parámetros fijos vs `arch`, calibración/cobertura, campeones, registro (guardar/cargar/promover), bandas ordenadas, sesiones NYSE, monitoreo en vivo.
+- Makefile: `data` (descarga + CSV, sin dashboard), `validate` (pandera sobre `data/raw`), `clean-data` (limpieza + validación de `data/interim`), `eda` (ejecuta notebooks + HTML), `train` (modelo en contenedor), `model` (versión en producción), `run`, `run-logs`, `stop`, `down`, `reset-db` (destructivo), `logs S=…`, `health`, `status`, `mysql`, `shell`, `dev-api`, `dev-app`, `fix-db-grants`.
 
 ---
 

@@ -4,12 +4,17 @@ Dashboard (Dash) para explorar correlaciones entre indicadores de mercado en ser
 
 ## Arquitectura
 - `db`: MySQL 8.4 (esquema + 11 tickers en `db/init/`).
-- `api`: FastAPI + APScheduler. Backfill 2018→hoy con yfinance (idempotente, upsert) y polling de Polygon
-  (`polygon-api-client`) cada `POLL_INTERVAL_SECONDS`, respetando el límite de 5 req/min del plan gratuito
-  (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
+- `api`: FastAPI + APScheduler. Una fuente por proveedor (yfinance, Polygon, Finnhub, OpenBB), cada una con su
+  backfill (idempotente, upsert) y polling cada `POLL_INTERVAL_SECONDS` usando solo ese proveedor; Polygon respeta
+  el límite de 5 req/min del plan gratuito (datos EOD, sin tiempo real verdadero). Endpoints: `/health`, `/status`, `/indicators`, `/series`,
   `/correlation/matrix`, `/correlation/rolling`.
+- `modelo`: FastAPI + APScheduler. Servicio de inferencia que carga el modelo en producción (`modelos/PRODUCCION`,
+  generado con `make train`), pronostica el precio de las 11 emisoras a 1–5 sesiones con banda 80/95% y guarda cada
+  pronóstico en la tabla `forecasts` para monitorearlo. La API lo expone en `/forecast`, `/model` y `/monitoring`.
 - `app`: Dash; solo habla con la API. Un eje vertical por unidad (color-coded), ventana de años editable,
-  matriz de correlación de Pearson y correlación móvil.
+  matriz de correlación de Pearson y correlación móvil. El botón **Ver pronósticos ↗** abre en una ventana nueva la
+  página http://localhost:8050/pronostico: tabla con las predicciones de las 11 emisoras, cono de precio por emisora,
+  tarjeta del modelo y monitoreo de cobertura.
 
 ## Comandos
 Todos desde la raíz del proyecto (requiere Docker con Compose v2).
@@ -82,12 +87,17 @@ alimentos ni energía (`DPCCRG`), desde un año antes de `BACKFILL_START`, a `da
 5. Agrega las banderas `imputado` (precio) y `volumen_imputado`.
 
 ### Análisis exploratorio (`make eda`)
-Notebooks en `EDA/` (proyecto uv aparte; leen `data/interim/yfinance_daily.csv`, así que requieren
-`make clean-data`). `make eda` los ejecuta y exporta HTML a `EDA/reportes/` (ignorado por git; los `.ipynb`
+Notebooks en `EDA/` (proyecto uv aparte; leen `data/interim/yfinance_daily.csv` y `data/raw/bea_pce_monthly.csv`,
+así que requieren `make data` con `BEA_API_KEY` y `make clean-data`). `make eda` los ejecuta y exporta HTML a `EDA/reportes/` (ignorado por git; los `.ipynb`
 se versionan con sus salidas). Para abrirlos en VS Code/Jupyter usar el kernel **InterSect EDA (uv)**.
+
+Los precios se analizan en **USD reales** (constantes del último mes con PCE publicado): `eda_utils.load_long`
+deflacta con el índice PCE de BEA (`data/raw/bea_pce_monthly.csv`, requiere `BEA_API_KEY`), interpolado a diario y
+extrapolado después del último dato publicado. Para repetir el análisis en nominales: `DOLLARS = "nominal"` en `EDA/eda_utils.py`.
 
 | Notebook | Contenido |
 |---|---|
+| `00_inflacion` | PCE e inflación anual, deflactor diario, crecimiento nominal vs. real, efecto en rendimientos. |
 | `01_perfil_datos` | Granularidad, tipos, nulos, cardinalidad, cobertura, proveedores, comparación entre fuentes. |
 | `02_precios_y_rendimientos` | Precios, crecimiento indexado, drawdowns, rendimientos log (colas, Q-Q), eventos extremos, volatilidad móvil, volumen. |
 | `03_estacionariedad_autocorrelacion` | ADF/KPSS, ACF/PACF, Ljung–Box, ARCH-LM. |
@@ -95,8 +105,45 @@ se versionan con sus salidas). Para abrirlos en VS Code/Jupyter usar el kernel *
 | `05_correlaciones` | Correlación de rendimientos, PCA, correlación móvil, adelanto/rezago, Granger. |
 | `06_conclusiones` | Hallazgos y decisiones para el modelado. |
 
+### Modelado (`make train`)
+Pronóstico del **precio a 1–5 sesiones con banda de incertidumbre** (`modelo/`, proyecto uv que se ejecuta en contenedor).
+Requiere `make data` (con `BEA_API_KEY`) y `make clean-data`.
+
+Por qué una banda: el EDA mostró que el rendimiento casi no tiene memoria (ningún modelo le gana de forma consistente al
+*random walk*), pero la volatilidad sí es predecible. Por eso el modelo tiene dos partes, ambas en rendimiento log real:
+
+| Parte | Candidatos | Elección |
+|---|---|---|
+| Centro μ_h (rendimiento esperado) | Random walk, media histórica, AR(1) directo, boosting global (`HistGradientBoostingRegressor`, 11 emisoras) | Menor Theil's U vs random walk; si ninguno baja de 1, se usa el random walk |
+| Ancho σ_h (volatilidad) | Vol. móvil 21 d (ingenua), HAR-RV, GARCH(1,1)-t por emisora, boosting sobre log de varianza realizada | Menor QLIKE |
+
+Los intervalos son μ + σ·q, con cuantiles q calibrados empíricamente; el precio nominal se reconstruye con la inflación
+PCE esperada. Variables: rezagos de rendimiento, volatilidades móviles, volumen, factor de mercado, inflación a/a y calendario.
+
+| Paso | Detalle |
+|---|---|
+| Validación | Walk-forward con ventana expansiva y reentrenamiento anual (un fold por año desde 2010), purgado para que ningún objetivo cruce el corte. |
+| Holdout | Últimos meses (desde `INICIO_HOLDOUT`, 2026-06-01), sin usar hasta el final. |
+| Métricas | MAE, RMSE, Theil's U, precisión direccional (centro); QLIKE (volatilidad); cobertura y ancho de los intervalos. |
+| Compuertas | Cobertura del 95% en holdout dentro de ±5 pp y volatilidad del campeón no peor que la ingenua. Si fallan, se guarda sin promover. |
+| Artefacto | `modelos/<AAAAMMDD-HHMMSS>-<git sha>/`: modelos, calibración, métricas, `metadata.json` (hash de datos, versiones de librerías, semilla), `holdout.csv` y `reporte.md`. `modelos/PRODUCCION` apunta a la versión servida. |
+| Servicio | Cada 15 min recarga `PRODUCCION` si cambió, lee las últimas sesiones de MySQL, pronostica y guarda en `forecasts`. |
+| Monitoreo | `/monitoring`: cobertura móvil de los intervalos y error vs random walk, en el holdout y en vivo (pronósticos guardados contra el precio realizado). |
+
+| Uso | Comando |
+|---|---|
+| Entrenar, evaluar y promover (≈4 min) | `make train` |
+| Promover aunque fallen las compuertas | `make train TRAIN_ARGS="--force"` |
+| Ver el reporte del último modelo | `cat modelos/$(cat modelos/PRODUCCION)/reporte.md` |
+| Servir (el servicio toma el modelo nuevo sin reiniciar) | `make run` |
+| Versión en producción, campeones y compuertas | `make model` |
+| Pronóstico y monitoreo por API | `curl "localhost:8000/forecast?symbol=IBM"` · `curl "localhost:8000/monitoring?symbol=IBM&h=1"` |
+| Entrenar sin Docker | `cd modelo && uv run python -m modelo.entrenar` |
+
+Flujo completo desde cero: `make env` → `make data` → `make clean-data` → `make train` → `make run`.
+
 ## Desarrollo
-Cada servicio (`api/`, `app/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; dentro de su carpeta:
+Cada servicio (`api/`, `app/`, `modelo/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; dentro de su carpeta:
 
 | Tarea | Comando |
 |---|---|
@@ -108,7 +155,11 @@ Cada servicio (`api/`, `app/`), `validacion/`, `limpieza/` y `EDA/` usan `uv`; d
 
 ## Fuentes de datos
 La API mantiene un registro de fuentes (`api/src/api/sources/registry.py`); cada una tiene su propia base MySQL
-(`intersect` para yfinance+Polygon, `intersect_openbb` para OpenBB) y su propio backfill/polling. Todos los endpoints
+(`intersect` para yfinance, `intersect_polygon`, `intersect_finnhub`, `intersect_openbb`) y su propio backfill/polling.
+**Las fuentes no se mezclan**: cada base y cada `data/raw/<fuente>_daily.csv` contiene solo datos de su proveedor,
+aunque eso deje años sin cubrir (Polygon gratuito: ~2 años; Finnhub gratuito: solo cotización actual, sin velas
+históricas). `make data` borra de cada base las filas de otros proveedores. Volúmenes MySQL creados antes de
+`intersect_polygon`: correr `make fix-db-grants` una vez. Todos los endpoints
 aceptan `?source=<nombre>` (por defecto `DEFAULT_SOURCE`); `GET /sources` lista las disponibles. El dashboard
 permite elegir una sola fuente y consulta la base correspondiente.
 

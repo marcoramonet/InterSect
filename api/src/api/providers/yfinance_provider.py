@@ -22,6 +22,17 @@ class YFinanceProvider(DataProvider):
             return []
         return frame_to_bars(df, symbols, self.name)
 
+    # start=None → period="max" (all history Yahoo has, e.g. 1962 for IBM), trimmed to `end`.
+    def fetch_history(self, symbols: list[str], start: date | None, end: date) -> list[Bar]:
+        if start is not None:
+            return self.fetch_daily(symbols, start, end)
+        df = yf.download(symbols, period="max", auto_adjust=False, progress=False,
+                         group_by="column", threads=True)
+        if df.empty:
+            logger.warning("yfinance returned no data for {}", symbols)
+            return []
+        return [b for b in frame_to_bars(df, symbols, self.name) if b.ts <= end]
+
 
 # Converts a yfinance (possibly multi-index) frame into Bars; tolerant of NaNs.
 def frame_to_bars(df: pd.DataFrame, symbols: list[str], source: str) -> list[Bar]:

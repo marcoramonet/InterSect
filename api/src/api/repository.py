@@ -59,6 +59,12 @@ class Repository:
             conn.execute(stmt)
         return len(rows)
 
+    # Deletes observations written by providers outside `allowed` (keeps each source's data pure).
+    def delete_foreign(self, allowed: set[str]) -> int:
+        stmt = observations.delete().where(observations.c.source.not_in(sorted(allowed)))
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount
+
     # Returns the earliest/latest stored date per symbol (used to decide backfill).
     def coverage(self) -> dict[str, tuple[date, date]]:
         sql = text(

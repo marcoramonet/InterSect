@@ -61,6 +61,8 @@ def test_client_request():
     assert q["UserID"] == ["KEY"] and q["TableName"] == ["T20804"] and q["Frequency"] == ["M"]
     assert q["Year"] == ["2017,2018,2019"] and q["datasetname"] == ["NIPA"]
     assert len(df) == 2
+    BeaClient("KEY", opener=opener).pce_price_index()
+    assert seen["q"]["Year"] == ["ALL"]  # no start year → every year BEA publishes
 
 
 def test_client_requires_key():

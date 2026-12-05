@@ -11,3 +11,6 @@ data/
 
 # Reportes HTML generados por `make eda` (los .ipynb con salidas sí se versionan)
 EDA/reportes/
+
+# Modelos entrenados con `make train` (se regeneran; modelos/PRODUCCION indica la versión servida)
+modelos/

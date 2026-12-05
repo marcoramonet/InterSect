@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import requests
 from dash import Dash, Input, Output, Patch, State, ctx, html, no_update
@@ -8,14 +8,16 @@ from app import api_client
 from app.figures import (
     correlation_heatmap,
     empty_figure,
+    forecast_fan,
     microscope_figure,
+    monitoring_figure,
     pin_to_latest,
     rolling_figure,
     timeline_figure,
     to_pct,
 )
 from app.indicator_info import info_for
-
+from app.layout import FORECAST_PATH, build_forecast_page, build_layout
 
 LIVE_SOURCES = {"finnhub"}
 
@@ -25,7 +27,7 @@ def fmt_poll(iso: str | None) -> str:
     if not iso:
         return "—"
     t = datetime.fromisoformat(iso)
-    age = int((datetime.now(timezone.utc) - t).total_seconds())
+    age = int((datetime.now(UTC) - t).total_seconds())
     return f'{t.astimezone().strftime("%H:%M:%S")} (hace {age}s)'
 
 
@@ -36,8 +38,69 @@ def year_window(y0, y1) -> tuple[str, str]:
     return f"{y0}-01-01", f"{y1}-12-31"
 
 
+# Model card: version, champions, holdout metrics (averaged over horizons) and promotion gates.
+def model_card(model: dict, fc: dict) -> html.Div:
+    meta, met = model["metadata"], model["metricas"]
+    centro, vol = meta["campeones"]["centro"], meta["campeones"]["volatilidad"]
+    hold = met["holdout"]["promedio_h"]
+    cob = met["cobertura_holdout"]
+    avg = lambda lvl: sum(v[lvl]["cobertura"] for v in cob.values()) / len(cob)  # noqa: E731
+    gates = " · ".join(f'{"✅" if g["ok"] else "❌"} {k}' for k, g in meta["compuertas"].items())
+    pce = " · PCE extrapolado (inflación aún sin publicar)" if fc.get("pce_extrapolado") else ""
+    return html.Div([
+        html.H4(f'Modelo {model["version"]}'),
+        html.Span(f"Centro: {centro}", className="tag"), " ",
+        html.Span(f"Volatilidad: {vol}", className="tag"),
+        html.P(f'Holdout desde {meta["inicio_holdout"]}: Theil\'s U vs random walk '
+               f'{hold["centro"][centro]["theil_u"]:.4f} · dirección {hold["centro"][centro]["direccion"]:.1%} · '
+               f'ΔQLIKE vs Vol21 {hold["volatilidad"][vol]["qlike_vs_vol21"]:+.4f} · '
+               f'cobertura 80% {avg("80"):.1%} · 95% {avg("95"):.1%}'),
+        html.P(f'Compuertas: {gates} · origen {fc["ts_origen"]} · precio base '
+               f'{fc["precio_base"]:,.2f} {fc["unidad"]}{pce}'),
+    ], className="card")
+
+
+# Page for a URL path (trailing slash tolerated): forecast page or the main dashboard.
+def page_for(pathname: str | None):
+    if (pathname or "/").rstrip("/") == FORECAST_PATH:
+        return build_forecast_page()
+    return build_layout()
+
+
+# Summary table of every symbol's forecast: central price (and % vs last close) and 95% range at h = 1 and H.
+def forecast_table(forecasts: list[dict]) -> html.Table | html.Span:
+    if not forecasts:
+        return html.Span("Sin pronósticos disponibles.", style={"color": "var(--muted)"})
+    H = max(p["h"] for fc in forecasts for p in fc["puntos"])
+    horizons = sorted({1, H})
+    head = ["Emisora", "Origen", "Último cierre"]
+    for h in horizons:
+        head += [f"Central a {h} {'sesiones' if h > 1 else 'sesión'}", f"Rango 95% a {h}"]
+    head.append("σ diaria")
+    rows = []
+    for fc in sorted(forecasts, key=lambda f: f["symbol"]):
+        pts = {p["h"]: p for p in fc["puntos"]}
+        base = fc["precio_base"]
+        cells = [html.Td(fc["symbol"], className="sym"), html.Td(str(fc["ts_origen"])), html.Td(f"{base:,.2f}")]
+        for h in horizons:
+            p = pts[h]
+            chg = (p["centro"] / base - 1) * 100
+            cells += [html.Td([f'{p["centro"]:,.2f} ',
+                               html.Span(f"({chg:+.2f}%)", className="up" if chg >= 0 else "down")]),
+                      html.Td(f'{p["lo95"]:,.2f} – {p["hi95"]:,.2f}')]
+        cells.append(html.Td(f'{pts[1]["sigma"] * 100:.2f}%'))
+        rows.append(html.Tr(cells))
+    return html.Table([html.Thead(html.Tr([html.Th(c) for c in head])), html.Tbody(rows)],
+                      className="fc-table")
+
+
 # Registers all callbacks on the app; each reads from api_client and renders via figures.
 def register_callbacks(app: Dash) -> None:
+    # Router: /pronostico renders the forecast page; any other path, the dashboard.
+    @app.callback(Output("page-content", "children"), Input("url", "pathname"))
+    def render_page(pathname):
+        return page_for(pathname)
+
     # Loads the available sources once and selects the default (single selection).
     @app.callback(Output("source", "options"), Output("source", "value"),
                   Input("tick", "n_intervals"), State("source", "value"))
@@ -221,6 +284,48 @@ def register_callbacks(app: Dash) -> None:
         else:
             readout = html.Span("Sin muestras en vivo todavía para esta fuente.", className="micro-meta")
         return readout, microscope_figure(symbol, data, zoom or 1, f"{source}|{symbol}|{minutes}|{zoom}|{view}", view)
+
+    # Fills the forecast symbol dropdown (the model is trained on yfinance, the default source).
+    @app.callback(Output("fc-symbol", "options"), Output("fc-symbol", "value"),
+                  Input("fc-tick", "n_intervals"), State("fc-symbol", "value"))
+    def populate_forecast(_, current):
+        if current:
+            return no_update, no_update
+        try:
+            syms = [i["symbol"] for i in api_client.fetch_indicators()]
+        except requests.RequestException:
+            return no_update, no_update
+        return syms, (syms[0] if syms else None)
+
+    # Table with every symbol's forecast; refreshed every minute.
+    @app.callback(Output("fc-table", "children"), Input("fc-symbol", "options"), Input("fc-tick", "n_intervals"))
+    def update_forecast_table(symbols, _):
+        if not symbols:
+            return html.Span("Cargando emisoras…", style={"color": "var(--muted)"})
+        forecasts = []
+        for sym in symbols:
+            try:
+                forecasts.append(api_client.fetch_forecast(sym))
+            except requests.RequestException as e:
+                return html.Span(api_client.error_detail(e), style={"color": "var(--muted)"})
+        return forecast_table(forecasts)
+
+    # Forecast cone, model card and coverage monitoring; refreshed every minute.
+    @app.callback(Output("fc-card", "children"), Output("forecast", "figure"), Output("monitoring", "figure"),
+                  Input("fc-symbol", "value"), Input("fc-h", "value"), Input("fc-tick", "n_intervals"))
+    def update_forecast(symbol, h, _):
+        if not symbol:
+            return None, empty_figure("Selecciona una emisora."), empty_figure("")
+        try:
+            fc = api_client.fetch_forecast(symbol)
+            model = api_client.fetch_model()
+            mon = api_client.fetch_monitoring(symbol, h)
+        except requests.RequestException as e:
+            msg = api_client.error_detail(e)
+            return (html.Span(msg, style={"color": "var(--muted)"}),
+                    empty_figure(msg, "forecast"), empty_figure("", "monitoring"))
+        rev = f"{symbol}|{h}"
+        return model_card(model, fc), forecast_fan(fc, rev), monitoring_figure(mon, rev)
 
     # Auto-pins the timeline to recent data when a live source is selected (and unpins otherwise).
     @app.callback(Output("pin-latest", "n_clicks"), Input("source", "value"), prevent_initial_call=True)

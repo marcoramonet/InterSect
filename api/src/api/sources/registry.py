@@ -11,18 +11,20 @@ from api.sources.base import SourceSpec
 
 
 # Builds the catalog of sources; add a new source by appending a SourceSpec here.
+# One provider per source (history and polling): a source's database never holds another provider's
+# data, even if that leaves years uncovered. Sources whose API key is missing are not registered.
 def build_specs(settings: Settings) -> dict[str, SourceSpec]:
-    polygon = (PolygonProvider(settings.polygon_api_key, settings.polygon_requests_per_minute)
-               if settings.polygon_api_key else None)
+    yfinance = YFinanceProvider()
     openbb = OpenBBProvider(settings.openbb_provider, settings.openbb_api_key)
-    finnhub = (FinnhubProvider(settings.finnhub_api_key, settings.finnhub_requests_per_minute)
-               if settings.finnhub_api_key else None)
-    specs = [
-        SourceSpec("yfinance", "Yahoo Finance (+ Polygon)", settings.db_name, YFinanceProvider(), polygon),
-        SourceSpec("finnhub", "Finnhub (+ yfinance)", settings.db_name_finnhub, YFinanceProvider(), finnhub),
-        SourceSpec("openbb", f"OpenBB ({settings.openbb_provider})", settings.db_name_openbb,
-                   openbb, openbb),
-    ]
+    specs = [SourceSpec("yfinance", "Yahoo Finance", settings.db_name, yfinance, yfinance)]
+    if settings.polygon_api_key:
+        polygon = PolygonProvider(settings.polygon_api_key, settings.polygon_requests_per_minute)
+        specs.append(SourceSpec("polygon", "Polygon", settings.db_name_polygon, polygon, polygon))
+    if settings.finnhub_api_key:
+        finnhub = FinnhubProvider(settings.finnhub_api_key, settings.finnhub_requests_per_minute)
+        specs.append(SourceSpec("finnhub", "Finnhub", settings.db_name_finnhub, finnhub, finnhub))
+    specs.append(SourceSpec("openbb", f"OpenBB ({settings.openbb_provider})", settings.db_name_openbb,
+                            openbb, openbb))
     return {s.name: s for s in specs}
 
 
