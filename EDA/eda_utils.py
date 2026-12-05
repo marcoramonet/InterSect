@@ -73,11 +73,13 @@ def price_unit(dollars: str = DOLLARS, series: str = DEFLATOR) -> str:
 # PCE diario: el valor mensual es un promedio del mes, así que se ancla al día 15 y se interpola
 # log-linealmente (inflación repartida de forma uniforme, sin saltos el primer día de cada mes).
 # Después del último dato publicado se extrapola con el crecimiento medio de los últimos
-# EXTRAP_MONTHS meses y se marca `extrapolado`.
+# EXTRAP_MONTHS meses y se marca `extrapolado`. Ambas fechas se llevan a nanosegundos: `asi8`
+# depende de la resolución (p. ej. MySQL entrega datetime64[s]) y mezclar unidades rompe la interpolación.
 def daily_pce(dates: pd.DatetimeIndex, series: str = DEFLATOR) -> pd.DataFrame:
     monthly = load_pce(series)
-    anchors = pd.Series(np.log(monthly.values), index=monthly.index + pd.Timedelta(days=14))
-    days = pd.DatetimeIndex(pd.to_datetime(dates)).normalize()
+    idx = pd.DatetimeIndex(monthly.index).as_unit("ns")
+    anchors = pd.Series(np.log(monthly.values), index=idx + pd.Timedelta(days=14))
+    days = pd.DatetimeIndex(pd.to_datetime(dates)).normalize().as_unit("ns")
     if days.min() < anchors.index.min():
         raise ValueError(f"Hay fechas antes del primer dato de PCE ({anchors.index.min().date()})")
     x = days.asi8.astype(float)
