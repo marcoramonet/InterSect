@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1010" viewBox="0 0 1600 1010" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="flecha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <filter id="sombra" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1010" fill="#ffffff"/>
+
+  <!-- Título -->
+  <text x="130" y="52" font-size="30" font-weight="700" fill="#0f172a">Arquitectura de InterSect</text>
+  <text x="130" y="82" font-size="17" fill="#64748b">Cuatro servicios orquestados con Docker Compose · el entrenamiento corre aparte y publica una versión del modelo</text>
+
+  <!-- Fuentes externas -->
+  <rect x="130" y="110" width="860" height="104" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="152" y="140" font-size="15" font-weight="700" fill="#475569" letter-spacing="1">FUENTES EXTERNAS</text>
+  <g font-size="16" font-weight="600" fill="#1e293b" text-anchor="middle">
+    <rect x="152" y="156" width="126" height="40" rx="20" fill="#ffffff" stroke="#94a3b8"/><text x="215" y="182">yfinance</text>
+    <rect x="290" y="156" width="126" height="40" rx="20" fill="#ffffff" stroke="#94a3b8"/><text x="353" y="182">Polygon</text>
+    <rect x="428" y="156" width="126" height="40" rx="20" fill="#ffffff" stroke="#94a3b8"/><text x="491" y="182">Finnhub</text>
+    <rect x="566" y="156" width="126" height="40" rx="20" fill="#ffffff" stroke="#94a3b8"/><text x="629" y="182">OpenBB</text>
+    <rect x="728" y="156" width="240" height="40" rx="20" fill="#fffbeb" stroke="#d97706"/><text x="848" y="182">BEA · inflación (PCE)</text>
+  </g>
+  <text x="1010" y="152" font-size="15" fill="#64748b">Precios diarios de 11 acciones</text>
+  <text x="1010" y="174" font-size="15" fill="#64748b">del Dow Jones e índice de precios</text>
+  <text x="1010" y="196" font-size="15" fill="#64748b">para descontar la inflación</text>
+
+  <!-- Límite Docker Compose -->
+  <rect x="100" y="262" width="1400" height="566" rx="18" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 6"/>
+  <text x="1476" y="292" font-size="15" font-weight="700" fill="#475569" letter-spacing="1" text-anchor="end">DOCKER COMPOSE · RED intersect-net</text>
+
+  <!-- Flecha: fuentes → api -->
+  <line x1="290" y1="214" x2="290" y2="328" stroke="#475569" stroke-width="2.5" marker-end="url(#flecha)"/>
+  <text x="304" y="246" font-size="15" fill="#334155">descarga histórica + actualización periódica</text>
+
+  <!-- Servicio api -->
+  <g filter="url(#sombra)">
+    <rect x="130" y="330" width="320" height="160" rx="14" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+  </g>
+  <path d="M130,344 a14,14 0 0 1 14,-14 h292 a14,14 0 0 1 14,14 v34 h-320 z" fill="#0f766e"/>
+  <text x="150" y="363" font-size="21" font-weight="700" fill="#ffffff">api</text>
+  <text x="430" y="362" font-size="14" fill="#ccfbf1" text-anchor="end">FastAPI · APScheduler</text>
+  <text x="150" y="410" font-size="16" fill="#1e293b">Ingesta de precios</text>
+  <text x="150" y="434" font-size="16" fill="#1e293b">API REST y proxy al modelo</text>
+  <rect x="150" y="450" width="118" height="26" rx="13" fill="#ccfbf1"/>
+  <text x="209" y="468" font-size="14" font-weight="600" fill="#115e59" text-anchor="middle">puerto 8000</text>
+
+  <!-- Servicio db -->
+  <g filter="url(#sombra)">
+    <rect x="640" y="330" width="320" height="160" rx="14" fill="#ffffff" stroke="#b45309" stroke-width="2"/>
+  </g>
+  <path d="M640,344 a14,14 0 0 1 14,-14 h292 a14,14 0 0 1 14,14 v34 h-320 z" fill="#b45309"/>
+  <text x="660" y="363" font-size="21" font-weight="700" fill="#ffffff">db</text>
+  <text x="940" y="362" font-size="14" fill="#fef3c7" text-anchor="end">MySQL 8.4</text>
+  <text x="660" y="410" font-size="16" fill="#1e293b">Una base de datos por proveedor</text>
+  <text x="660" y="434" font-size="16" fill="#1e293b">Bitácora de pronósticos</text>
+  <rect x="660" y="450" width="96" height="26" rx="13" fill="#fef3c7"/>
+  <text x="708" y="468" font-size="14" font-weight="600" fill="#92400e" text-anchor="middle">interno</text>
+
+  <!-- Servicio modelo -->
+  <g filter="url(#sombra)">
+    <rect x="1150" y="330" width="320" height="160" rx="14" fill="#ffffff" stroke="#6d28d9" stroke-width="2"/>
+  </g>
+  <path d="M1150,344 a14,14 0 0 1 14,-14 h292 a14,14 0 0 1 14,14 v34 h-320 z" fill="#6d28d9"/>
+  <text x="1170" y="363" font-size="21" font-weight="700" fill="#ffffff">modelo</text>
+  <text x="1450" y="362" font-size="14" fill="#ede9fe" text-anchor="end">FastAPI · scikit-learn · arch</text>
+  <text x="1170" y="410" font-size="16" fill="#1e293b">Servicio de inferencia</text>
+  <text x="1170" y="434" font-size="16" fill="#1e293b">Pronostica cada 15 minutos</text>
+  <rect x="1170" y="450" width="96" height="26" rx="13" fill="#ede9fe"/>
+  <text x="1218" y="468" font-size="14" font-weight="600" fill="#5b21b6" text-anchor="middle">interno</text>
+
+  <!-- Servicio app -->
+  <g filter="url(#sombra)">
+    <rect x="130" y="640" width="320" height="160" rx="14" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  </g>
+  <path d="M130,654 a14,14 0 0 1 14,-14 h292 a14,14 0 0 1 14,14 v34 h-320 z" fill="#1d4ed8"/>
+  <text x="150" y="673" font-size="21" font-weight="700" fill="#ffffff">app</text>
+  <text x="430" y="672" font-size="14" fill="#dbeafe" text-anchor="end">Dash · Plotly</text>
+  <text x="150" y="720" font-size="16" fill="#1e293b">Dashboard de exploración</text>
+  <text x="150" y="744" font-size="16" fill="#1e293b">Página de pronósticos</text>
+  <rect x="150" y="760" width="118" height="26" rx="13" fill="#dbeafe"/>
+  <text x="209" y="778" font-size="14" font-weight="600" fill="#1e40af" text-anchor="middle">puerto 8050</text>
+
+  <!-- api ↔ db -->
+  <line x1="454" y1="398" x2="636" y2="398" stroke="#475569" stroke-width="2.5" marker-start="url(#flecha)" marker-end="url(#flecha)"/>
+  <text x="545" y="386" font-size="15" fill="#334155" text-anchor="middle">lee y escribe</text>
+  <text x="545" y="420" font-size="15" fill="#334155" text-anchor="middle">precios</text>
+
+  <!-- modelo ↔ db -->
+  <line x1="964" y1="398" x2="1146" y2="398" stroke="#475569" stroke-width="2.5" marker-start="url(#flecha)" marker-end="url(#flecha)"/>
+  <text x="1055" y="386" font-size="15" fill="#334155" text-anchor="middle">lee precios,</text>
+  <text x="1055" y="420" font-size="15" fill="#334155" text-anchor="middle">guarda pronósticos</text>
+
+  <!-- app → api -->
+  <line x1="220" y1="636" x2="220" y2="494" stroke="#475569" stroke-width="2.5" marker-end="url(#flecha)"/>
+  <text x="232" y="560" font-size="15" fill="#334155">HTTP / JSON</text>
+  <text x="232" y="580" font-size="13" fill="#64748b">único acceso a datos</text>
+
+  <!-- api → modelo (proxy) -->
+  <polyline points="390,490 390,590 1230,590 1230,494" fill="none" stroke="#6d28d9" stroke-width="2.5" stroke-dasharray="9 6" marker-end="url(#flecha)"/>
+  <text x="810" y="578" font-size="15" fill="#5b21b6" text-anchor="middle">la api reenvía /forecast, /model y /monitoring al servicio modelo</text>
+
+  <!-- Entrenamiento offline -->
+  <rect x="700" y="868" width="350" height="112" rx="14" fill="#ffffff" stroke="#6d28d9" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text x="722" y="902" font-size="18" font-weight="700" fill="#1e293b">make train</text>
+  <text x="722" y="928" font-size="15" fill="#475569">Entrenamiento y evaluación offline</text>
+  <text x="722" y="952" font-size="15" fill="#475569">Publica solo si pasa las compuertas</text>
+
+  <!-- Artefacto modelos/PRODUCCION -->
+  <rect x="1150" y="868" width="320" height="112" rx="14" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2"/>
+  <text x="1172" y="902" font-size="18" font-weight="700" fill="#1e293b">modelos/PRODUCCION</text>
+  <text x="1172" y="928" font-size="15" fill="#475569">Versión publicada del modelo</text>
+  <text x="1172" y="952" font-size="15" fill="#475569">con métricas y metadatos</text>
+
+  <!-- make train → modelos -->
+  <line x1="1054" y1="924" x2="1146" y2="924" stroke="#475569" stroke-width="2.5" marker-end="url(#flecha)"/>
+
+  <!-- modelos → modelo -->
+  <line x1="1390" y1="864" x2="1390" y2="494" stroke="#475569" stroke-width="2.5" marker-end="url(#flecha)"/>
+  <text x="1378" y="672" font-size="15" fill="#334155" text-anchor="end">carga la versión</text>
+  <text x="1378" y="692" font-size="15" fill="#334155" text-anchor="end">sin reiniciarse</text>
+
+  <!-- Usuario -->
+  <rect x="130" y="880" width="320" height="88" rx="44" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="290" y="918" font-size="18" font-weight="700" fill="#1e293b" text-anchor="middle">Usuario</text>
+  <text x="290" y="942" font-size="15" fill="#475569" text-anchor="middle">navegador web</text>
+  <line x1="290" y1="876" x2="290" y2="804" stroke="#475569" stroke-width="2.5" marker-end="url(#flecha)"/>
+</svg>
