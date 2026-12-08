@@ -3,6 +3,8 @@
 InterSect es una plataforma para **explorar y pronosticar el precio de 11 acciones del Dow Jones**
 (IBM, JPM, JNJ, HD, KO, XOM, CAT, DIS, LIN, PLD y NEE).
 
+Artículo de Medium: https://medium.com/@es.ramonet/intersect-del-dato-crudo-al-pron%C3%B3stico-en-producci%C3%B3n-2d9ed8e675ed
+
 Descarga precios diarios de varios proveedores, los guarda en MySQL, los valida y limpia, y los analiza en dólares
 reales (descontando la inflación). Con eso entrena un modelo de series de tiempo y lo sirve en un dashboard web.
 Todo corre en contenedores Docker, y cada paso se repite con un solo comando.
